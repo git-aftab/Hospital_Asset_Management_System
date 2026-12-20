@@ -4,7 +4,9 @@ import { logger } from './logger/logger.js';
 import { connectDatabase, disconnectDatabase } from './db/database.js';
 
 await connectDatabase();
-const server = app.listen(env.PORT, () => logger.info({ port: env.PORT }, 'API listening'));
+const server = app.listen(env.PORT, () =>
+  logger.info({ port: env.PORT }, 'API listening'),
+);
 
 async function shutdown(signal) {
   logger.info({ signal }, 'Shutting down');
