@@ -1,0 +1,5 @@
+@media print {
+  body { background: white; }
+  header, form, .print-actions, button { display: none !important; }
+  main { max-width: none !important; }
+}

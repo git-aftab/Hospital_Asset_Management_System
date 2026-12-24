@@ -8,9 +8,12 @@ import {
   userSchema,
   locationSchema,
   assetSchema,
+  assetUpdateSchema,
   faultSchema,
   transitionSchema,
   idSchema,
+  scanSchema,
+  evidenceSchema,
   listSchema,
 } from '../validators/schemas.js';
 import {
@@ -19,17 +22,28 @@ import {
 } from '../controllers/auth.controller.js';
 import {
   createUser,
+  listUsers,
   createLocation,
+  listLocations,
   createAsset,
   listAssets,
   getAsset,
+  getAssetScan,
   getAssetQr,
   createFault,
   listWorkOrders,
   transitionWorkOrder,
   archiveAsset,
+  updateAsset,
+  listNotifications,
+  recordAssetScan,
+  addWorkOrderEvidence,
+  downloadWorkOrderEvidence,
+  importAssets,
+  exportAssets,
 } from '../controllers/resources.controller.js';
 import { ROLES } from '../constants/roles.js';
+import { workOrderEvidenceUpload } from '../middleware/upload.js';
 
 export const apiRouter = Router();
 const loginLimiter = rateLimit({
@@ -53,32 +67,41 @@ apiRouter.post(
 );
 apiRouter.post('/auth/logout', asyncHandler(logoutController));
 apiRouter.use(authenticate);
+apiRouter.get('/auth/me', (req, res) => res.json({ success: true, data: { user: req.user } }));
+apiRouter.get('/notifications', asyncHandler(listNotifications));
 apiRouter.post(
   '/users',
   authorize(ROLES.ADMIN),
   validate(userSchema),
   asyncHandler(createUser),
 );
+apiRouter.get('/users', authorize(ROLES.ADMIN), asyncHandler(listUsers));
 apiRouter.post(
   '/locations',
   authorize(ROLES.ADMIN),
   validate(locationSchema),
   asyncHandler(createLocation),
 );
+apiRouter.get('/locations', asyncHandler(listLocations));
 apiRouter.post(
   '/assets',
   authorize(ROLES.ADMIN),
   validate(assetSchema),
   asyncHandler(createAsset),
 );
+apiRouter.post('/assets/import', authorize(ROLES.ADMIN), workOrderEvidenceUpload.single('file'), asyncHandler(importAssets));
 apiRouter.get('/assets', validate(listSchema), asyncHandler(listAssets));
+apiRouter.get('/assets/export.xlsx', authorize(ROLES.ADMIN), asyncHandler(exportAssets));
 apiRouter.get(
   '/assets/:id/qr',
   authorize(ROLES.ADMIN),
   validate(idSchema),
   asyncHandler(getAssetQr),
 );
+apiRouter.get('/assets/:id/scan', validate(idSchema), asyncHandler(getAssetScan));
+apiRouter.post('/assets/:id/scans', validate(scanSchema), asyncHandler(recordAssetScan));
 apiRouter.get('/assets/:id', validate(idSchema), asyncHandler(getAsset));
+apiRouter.patch('/assets/:id', authorize(ROLES.ADMIN), validate(assetUpdateSchema), asyncHandler(updateAsset));
 apiRouter.patch(
   '/assets/:id/archive',
   authorize(ROLES.ADMIN),
@@ -100,4 +123,15 @@ apiRouter.post(
   '/work-orders/:id/transitions',
   validate(transitionSchema),
   asyncHandler(transitionWorkOrder),
+);
+apiRouter.post(
+  '/work-orders/:id/evidence',
+  validate(idSchema),
+  workOrderEvidenceUpload.single('file'),
+  asyncHandler(addWorkOrderEvidence),
+);
+apiRouter.get(
+  '/work-orders/:id/evidence/:evidenceId',
+  validate(evidenceSchema),
+  asyncHandler(downloadWorkOrderEvidence),
 );

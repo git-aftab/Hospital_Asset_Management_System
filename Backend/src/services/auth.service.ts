@@ -4,10 +4,10 @@ import { User } from '../models/user.js';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/api-error.js';
 
-export async function login(email, password) {
-  const user = await User.findOne({ email: email.toLowerCase() }).select(
-    '+passwordHash',
-  );
+export async function login(email, password, orgId) {
+  const filter = { email: email.toLowerCase(), ...(orgId ? { orgId } : {}) };
+  const matches = await User.find(filter).select('+passwordHash').limit(2);
+  const user = matches.length === 1 ? matches[0] : null;
   if (!user || !(await bcrypt.compare(password, user.passwordHash)))
     throw new ApiError(
       401,

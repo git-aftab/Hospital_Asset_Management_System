@@ -11,6 +11,7 @@ export async function loginController(req, res) {
   const result = await login(
     req.validated.body.email,
     req.validated.body.password,
+    req.validated.body.orgId,
   );
   res
     .cookie('hems_token', result.token, cookieOptions)

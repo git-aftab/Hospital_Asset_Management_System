@@ -7,9 +7,16 @@ import { Asset } from '../models/asset.js';
 import { WorkOrder } from '../models/work-order.js';
 import { ApiError } from '../utils/api-error.js';
 import { writeAudit } from '../services/audit.service.js';
+import { Notification } from '../models/notification.js';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ExcelJS from 'exceljs';
+import { assetSchema } from '../validators/schemas.js';
 
 const response = (res, data, status = 200) =>
   res.status(status).json({ success: true, data });
+const uploadRoot = fileURLToPath(new URL('../../uploads/', import.meta.url));
 export async function createUser(req, res) {
   const data = req.validated.body;
   const user = await User.create({
@@ -39,6 +46,12 @@ export async function createUser(req, res) {
     201,
   );
 }
+export async function listUsers(req, res) {
+  const users = await User.find({ orgId: req.user.orgId })
+    .select('name email role')
+    .sort({ name: 1 });
+  return response(res, { users });
+}
 export async function createLocation(req, res) {
   const location = await Location.create({
     ...req.validated.body,
@@ -53,6 +66,11 @@ export async function createLocation(req, res) {
   });
   return response(res, { location }, 201);
 }
+export async function listLocations(req, res) {
+  const locations = await Location.find({ orgId: req.user.orgId, archivedAt: null })
+    .sort({ building: 1, floor: 1, room: 1 });
+  return response(res, { locations });
+}
 export async function createAsset(req, res) {
   const data = req.validated.body;
   const location = await Location.findOne({
@@ -63,6 +81,7 @@ export async function createAsset(req, res) {
   if (!location) throw new ApiError(404, 'Location not found', 'NOT_FOUND');
   const asset = await Asset.create({
     ...data,
+    safetyState: 'SAFE',
     assetCode: data.assetCode ?? `HMS-${randomUUID()}`,
     orgId: req.user.orgId,
   });
@@ -74,6 +93,100 @@ export async function createAsset(req, res) {
     entityId: asset._id,
   });
   return response(res, { asset }, 201);
+}
+export async function importAssets(req, res) {
+  const file = req.file;
+  if (!file) throw new ApiError(400, 'An XLSX workbook is required', 'IMPORT_FILE_REQUIRED');
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(file.buffer as any);
+  const worksheet = workbook.worksheets[0];
+  if (!worksheet || worksheet.rowCount < 1) throw new ApiError(400, 'The workbook has no asset rows', 'EMPTY_IMPORT');
+  const headers = new Map<string, number>();
+  worksheet.getRow(1).eachCell((cell, column) => headers.set(String(cell.value ?? '').trim().toLowerCase(), column));
+  const requiredHeaders = ['name', 'locationid'];
+  if (requiredHeaders.some((header) => !headers.has(header)))
+    throw new ApiError(400, 'Workbook headers must include name and locationId', 'INVALID_IMPORT_HEADERS');
+  if (worksheet.rowCount > 1001) throw new ApiError(400, 'A workbook can contain at most 1,000 assets', 'IMPORT_LIMIT_EXCEEDED');
+
+  const errors: Array<{ row: number; message: string }> = [];
+  let created = 0;
+  const textAt = (row: ExcelJS.Row, header: string) => {
+    const value = row.getCell(headers.get(header)!).value;
+    if (value instanceof Date || typeof value === 'string' || typeof value === 'number') return value;
+    if (value && typeof value === 'object' && 'text' in value) return String(value.text);
+    if (value && typeof value === 'object' && 'result' in value) return String(value.result ?? '');
+    return '';
+  };
+  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
+    const row = worksheet.getRow(rowNumber);
+    if (row.cellCount === 0) continue;
+    try {
+      const raw: Record<string, unknown> = {};
+      for (const key of ['name', 'assetCode', 'model', 'serial', 'locationId', 'riskClass', 'purchaseCost', 'warrantyEnd']) {
+        if (!headers.has(key.toLowerCase())) continue;
+        const value = textAt(row, key.toLowerCase());
+        if (value !== '') raw[key] = value;
+      }
+      const data = assetSchema.shape.body.parse(raw);
+      const location = await Location.exists({ _id: data.locationId, orgId: req.user.orgId, archivedAt: null });
+      if (!location) throw new Error('Location was not found in this organisation');
+      const asset = await Asset.create({
+        ...data,
+        assetCode: data.assetCode ?? `HMS-${randomUUID()}`,
+        orgId: req.user.orgId,
+      });
+      await writeAudit({ orgId: req.user.orgId, actorId: req.user.id, action: 'ASSET_IMPORTED', entityType: 'asset', entityId: asset._id });
+      created += 1;
+    } catch (error) {
+      errors.push({ row: rowNumber, message: error instanceof Error ? error.message : 'Invalid row' });
+    }
+  }
+  return response(res, { created, errors, totalRows: Math.max(0, worksheet.rowCount - 1) }, errors.length && !created ? 400 : 200);
+}
+export async function exportAssets(req, res) {
+  const assets = await Asset.find({ orgId: req.user.orgId, archivedAt: null })
+    .populate('locationId', 'building floor room')
+    .sort({ assetCode: 1 })
+    .limit(50_000);
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet('Assets');
+  worksheet.columns = [
+    { header: 'assetCode', key: 'assetCode', width: 22 },
+    { header: 'name', key: 'name', width: 32 },
+    { header: 'model', key: 'model', width: 24 },
+    { header: 'serial', key: 'serial', width: 24 },
+    { header: 'locationId', key: 'locationId', width: 28 },
+    { header: 'building', key: 'building', width: 24 },
+    { header: 'floor', key: 'floor', width: 12 },
+    { header: 'room', key: 'room', width: 16 },
+    { header: 'riskClass', key: 'riskClass', width: 18 },
+    { header: 'status', key: 'status', width: 18 },
+    { header: 'purchaseCost', key: 'purchaseCost', width: 18 },
+    { header: 'warrantyEnd', key: 'warrantyEnd', width: 18 },
+  ];
+  for (const asset of assets) {
+    const location = asset.locationId as any;
+    worksheet.addRow({
+      assetCode: asset.assetCode,
+      name: asset.name,
+      model: asset.model,
+      serial: asset.serial,
+      locationId: location?._id?.toString() ?? '',
+      building: location?.building ?? '',
+      floor: location?.floor ?? '',
+      room: location?.room ?? '',
+      riskClass: asset.riskClass,
+      status: asset.status,
+      purchaseCost: asset.purchaseCost,
+      warrantyEnd: asset.warrantyEnd,
+    });
+  }
+  const content = await workbook.xlsx.writeBuffer();
+  return res
+    .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .set('Content-Disposition', 'attachment; filename="hems-assets.xlsx"')
+    .set('Cache-Control', 'private, no-store')
+    .send(Buffer.from(content));
 }
 export async function listAssets(req, res) {
   const { q, status, locationId, page, limit } = req.validated.query;
@@ -97,6 +210,40 @@ export async function listAssets(req, res) {
   ]);
   return response(res, { assets, pagination: { page, limit, total } });
 }
+export async function getAssetScan(req, res) {
+  const asset = await Asset.findOne({ _id: req.validated.params.id, orgId: req.user.orgId, archivedAt: null })
+    .populate('locationId', 'building floor room');
+  if (!asset) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  const openWorkOrders = await WorkOrder.find({ orgId: req.user.orgId, assetId: asset._id, status: { $ne: 'CLOSED' } })
+    .select('fault urgency status reportedAt slaDueAt assignedTo');
+  const safetyOverdue = Boolean(
+    asset.nextMaintenanceAt &&
+      asset.nextMaintenanceAt < new Date() &&
+      ['LIFE_SUPPORT', 'HIGH'].includes(asset.riskClass),
+  );
+  const doNotUse =
+    asset.safetyState !== 'SAFE' ||
+    ['MAINTENANCE', 'RETIRED'].includes(asset.status) ||
+    safetyOverdue;
+  return response(res, { asset, safety: { doNotUse, message: doNotUse ? 'Do not use this equipment. Contact Biomedical Engineering.' : 'Safe to use' }, openWorkOrders });
+}
+export async function recordAssetScan(req, res) {
+  const asset = await Asset.findOne({
+    _id: req.validated.params.id,
+    orgId: req.user.orgId,
+    archivedAt: null,
+  }).select('_id');
+  if (!asset) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  await writeAudit({
+    orgId: req.user.orgId,
+    actorId: req.user.id,
+    action: 'ASSET_SCANNED',
+    entityType: 'asset',
+    entityId: asset._id,
+    metadata: { scannedAt: req.validated.body.scannedAt ?? new Date() },
+  });
+  return response(res, { recorded: true }, 201);
+}
 export async function getAsset(req, res) {
   const asset = await Asset.findOne({
     _id: req.validated.params.id,
@@ -104,6 +251,31 @@ export async function getAsset(req, res) {
     archivedAt: null,
   }).populate('locationId', 'building floor room');
   if (!asset) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  return response(res, { asset });
+}
+export async function updateAsset(req, res) {
+  const asset = await Asset.findOne({
+    _id: req.validated.params.id,
+    orgId: req.user.orgId,
+    archivedAt: null,
+  });
+  if (!asset) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  const data = req.validated.body;
+  if (data.locationId) {
+    const location = await Location.findOne({ _id: data.locationId, orgId: req.user.orgId, archivedAt: null });
+    if (!location) throw new ApiError(404, 'Location not found', 'NOT_FOUND');
+  }
+  const before = asset.toObject();
+  Object.assign(asset, data);
+  await asset.save();
+  await writeAudit({
+    orgId: req.user.orgId,
+    actorId: req.user.id,
+    action: 'ASSET_UPDATED',
+    entityType: 'asset',
+    entityId: asset._id,
+    metadata: { before, after: asset.toObject() },
+  });
   return response(res, { asset });
 }
 export async function getAssetQr(req, res) {
@@ -128,12 +300,20 @@ export async function createFault(req, res) {
     archivedAt: null,
   });
   if (!asset) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  const slaHours = asset.riskClass === 'LIFE_SUPPORT' ? 1 : asset.riskClass === 'HIGH' ? 4 : asset.riskClass === 'MEDIUM' ? 8 : 24;
+  const urgencyHours = { LOW: 24, NORMAL: 8, HIGH: 4, URGENT: 1 };
+  const slaDueAt = new Date(Date.now() + Math.min(slaHours, urgencyHours[req.validated.body.urgency]) * 60 * 60 * 1000);
   const workOrder = await WorkOrder.create({
     ...req.validated.body,
+    priority: req.validated.body.urgency,
+    slaDueAt,
     assetId: asset._id,
     orgId: req.user.orgId,
     reportedBy: req.user.id,
   });
+  asset.status = 'MAINTENANCE';
+  asset.safetyState = 'QUARANTINED';
+  await asset.save();
   await writeAudit({
     orgId: req.user.orgId,
     actorId: req.user.id,
@@ -156,6 +336,42 @@ export async function listWorkOrders(req, res) {
     .skip((req.validated.query.page - 1) * req.validated.query.limit);
   return response(res, { workOrders });
 }
+export async function addWorkOrderEvidence(req, res) {
+  const file = req.file;
+  if (!file) throw new ApiError(400, 'Evidence file is required', 'EVIDENCE_REQUIRED');
+  const order = await WorkOrder.findOne({ _id: req.validated.params.id, orgId: req.user.orgId });
+  if (!order) throw new ApiError(404, 'Work order not found', 'NOT_FOUND');
+  const isAssignedEngineer = req.user.role === 'ENGINEER' && order.assignedTo?.toString() === req.user.id;
+  if (!isAssignedEngineer && req.user.role !== 'ADMIN')
+    throw new ApiError(403, 'Only the assigned engineer or an administrator can upload evidence', 'FORBIDDEN');
+  if (order.status === 'CLOSED') throw new ApiError(409, 'Evidence cannot be added after closure', 'WORK_ORDER_CLOSED');
+  const safeName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'evidence';
+  const fileName = `${randomUUID()}-${safeName}`;
+  const directory = path.join(uploadRoot, req.user.orgId.toString(), order.id);
+  await mkdir(directory, { recursive: true });
+  const absolutePath = path.join(directory, fileName);
+  await writeFile(absolutePath, file.buffer, { flag: 'wx' });
+  const storagePath = path.relative(uploadRoot, absolutePath).split(path.sep).join('/');
+  order.attachments.push({ fileName: safeName, contentType: file.mimetype, storagePath, uploadedBy: req.user.id });
+  await order.save();
+  await writeAudit({ orgId: req.user.orgId, actorId: req.user.id, action: 'WORK_ORDER_EVIDENCE_ADDED', entityType: 'workOrder', entityId: order._id, metadata: { fileName: safeName, contentType: file.mimetype } });
+  return response(res, { workOrder: order }, 201);
+}
+export async function downloadWorkOrderEvidence(req, res) {
+  const order = await WorkOrder.findOne({ _id: req.validated.params.id, orgId: req.user.orgId });
+  if (!order) throw new ApiError(404, 'Work order not found', 'NOT_FOUND');
+  const attachment = order.attachments.find((item) => item.id === req.validated.params.evidenceId);
+  if (!attachment) throw new ApiError(404, 'Evidence not found', 'NOT_FOUND');
+  const absolutePath = path.resolve(uploadRoot, attachment.storagePath);
+  if (!absolutePath.startsWith(`${path.resolve(uploadRoot)}${path.sep}`))
+    throw new ApiError(404, 'Evidence not found', 'NOT_FOUND');
+  const contents = await readFile(absolutePath);
+  return res
+    .type(attachment.contentType)
+    .set('Content-Disposition', `attachment; filename="${attachment.fileName}"`)
+    .set('Cache-Control', 'private, no-store')
+    .send(contents);
+}
 export async function transitionWorkOrder(req, res) {
   const { action, assignedTo, diagnosis, safetyCheck } = req.validated.body;
   const order = await WorkOrder.findOne({
@@ -165,46 +381,40 @@ export async function transitionWorkOrder(req, res) {
   if (!order) throw new ApiError(404, 'Work order not found', 'NOT_FOUND');
   const allowed = {
     assign: req.user.role === 'ADMIN' && order.status === 'OPEN',
-    start:
-      req.user.role === 'ENGINEER' &&
-      order.assignedTo?.toString() === req.user.id &&
-      order.status === 'ASSIGNED',
-    complete:
-      req.user.role === 'ENGINEER' &&
-      order.assignedTo?.toString() === req.user.id &&
-      order.status === 'IN_PROGRESS',
-    verify: req.user.role === 'NURSE' && order.status === 'REPAIR_COMPLETE',
+    acknowledge: req.user.role === 'ENGINEER' && order.assignedTo?.toString() === req.user.id && order.status === 'ASSIGNED',
+    start: req.user.role === 'ENGINEER' && order.assignedTo?.toString() === req.user.id && ['ASSIGNED', 'ACKNOWLEDGED'].includes(order.status),
+    complete: req.user.role === 'ENGINEER' && order.assignedTo?.toString() === req.user.id && order.status === 'IN_PROGRESS',
+    verify: (req.user.role === 'NURSE' || req.user.role === 'ADMIN') && order.reportedBy.toString() === req.user.id && order.status === 'REPAIR_COMPLETE',
   }[action];
   if (!allowed)
-    throw new ApiError(
-      409,
-      'Transition is not permitted for this work order',
-      'INVALID_TRANSITION',
-    );
+    throw new ApiError(409, 'Transition is not permitted for this work order', 'INVALID_TRANSITION');
   if (action === 'assign') {
-    if (
-      !assignedTo ||
-      !(await User.exists({
-        _id: assignedTo,
-        orgId: req.user.orgId,
-        role: 'ENGINEER',
-      }))
-    )
-      throw new ApiError(
-        400,
-        'A valid engineer in this organisation is required',
-        'INVALID_ASSIGNEE',
-      );
+    if (!assignedTo || !(await User.exists({ _id: assignedTo, orgId: req.user.orgId, role: 'ENGINEER' })))
+      throw new ApiError(400, 'A valid engineer in this organisation is required', 'INVALID_ASSIGNEE');
     order.assignedTo = assignedTo;
     order.status = 'ASSIGNED';
-  } else if (action === 'start') order.status = 'IN_PROGRESS';
-  else if (action === 'complete') {
+  } else if (action === 'acknowledge') {
+    order.acknowledgedAt = new Date();
+    order.status = 'ACKNOWLEDGED';
+  } else if (action === 'start') {
+    order.startedAt = new Date();
+    order.status = 'IN_PROGRESS';
+  } else if (action === 'complete') {
+    if (safetyCheck !== true || !diagnosis?.trim())
+      throw new ApiError(400, 'Diagnosis and a passing safety check are required', 'SAFETY_CHECK_REQUIRED');
     order.status = 'REPAIR_COMPLETE';
-    order.diagnosis = diagnosis ?? '';
-    order.safetyCheck = safetyCheck ?? false;
+    order.diagnosis = diagnosis;
+    order.safetyCheck = true;
+    order.safetyNotes = req.validated.body.safetyNotes ?? '';
+    order.partsUsed = req.validated.body.partsUsed ?? [];
+    order.labourMinutes = req.validated.body.labourMinutes ?? 0;
+    order.repairCompletedAt = new Date();
   } else {
     order.status = 'CLOSED';
     order.closedAt = new Date();
+    order.verifiedAt = order.closedAt;
+    order.downtimeMinutes = Math.max(0, Math.round((order.closedAt.getTime() - order.reportedAt.getTime()) / 60000));
+    await Asset.updateOne({ _id: order.assetId, orgId: req.user.orgId }, { $set: { status: 'ACTIVE', safetyState: 'SAFE' } });
   }
   await order.save();
   await writeAudit({
@@ -215,6 +425,11 @@ export async function transitionWorkOrder(req, res) {
     entityId: order._id,
   });
   return response(res, { workOrder: order });
+}
+export async function listNotifications(req, res) {
+  const notifications = await Notification.find({ orgId: req.user.orgId, userId: req.user.id })
+    .sort({ createdAt: -1 }).limit(100);
+  return response(res, { notifications });
 }
 export async function archiveAsset(req, res) {
   const asset = await Asset.findOneAndUpdate(
