@@ -12,7 +12,11 @@ export const authenticate = asyncHandler(async (req, res, next) => {
       issuer: 'hems-api',
       audience: 'hems-client',
     });
-    req.user = { id: payload.sub, orgId: payload.orgId, role: payload.role };
+    req.user = {
+      id: payload.sub as string,
+      orgId: (payload as jwt.JwtPayload & { orgId: string }).orgId,
+      role: (payload as jwt.JwtPayload & { role: string }).role,
+    };
   } catch {
     throw new ApiError(401, 'Invalid or expired session', 'UNAUTHENTICATED');
   }

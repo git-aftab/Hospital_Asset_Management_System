@@ -77,7 +77,7 @@ export async function createAsset(req, res) {
 }
 export async function listAssets(req, res) {
   const { q, status, locationId, page, limit } = req.validated.query;
-  const filter = { orgId: req.user.orgId, archivedAt: null };
+  const filter: Record<string, any> = { orgId: req.user.orgId, archivedAt: null };
   if (status) filter.status = status;
   if (locationId) filter.locationId = locationId;
   if (q)
@@ -144,7 +144,7 @@ export async function createFault(req, res) {
   return response(res, { workOrder }, 201);
 }
 export async function listWorkOrders(req, res) {
-  const filter = { orgId: req.user.orgId };
+  const filter: Record<string, any> = { orgId: req.user.orgId };
   if (req.user.role === 'ENGINEER') filter.assignedTo = req.user.id;
   if (req.validated.query.status) filter.status = req.validated.query.status;
   const workOrders = await WorkOrder.find(filter)

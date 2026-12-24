@@ -1,0 +1,9 @@
+export class ApiError extends Error {
+    statusCode;
+    code;
+    constructor(statusCode, message, code = 'REQUEST_ERROR') {
+        super(message);
+        this.statusCode = statusCode;
+        this.code = code;
+    }
+}

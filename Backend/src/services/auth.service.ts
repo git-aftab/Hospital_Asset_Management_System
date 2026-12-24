@@ -19,7 +19,7 @@ export async function login(email, password) {
     env.JWT_SECRET,
     {
       subject: user.id,
-      expiresIn: env.JWT_EXPIRES_IN,
+      expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
       issuer: 'hems-api',
       audience: 'hems-client',
     },
