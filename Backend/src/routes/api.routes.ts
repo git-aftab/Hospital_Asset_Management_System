@@ -15,11 +15,17 @@ import {
   scanSchema,
   evidenceSchema,
   listSchema,
+  hospitalRegistrationSchema,
+  registrationResumeSchema,
+  registrationCompleteSchema,
 } from '../validators/schemas.js';
 import {
   loginController,
   logoutController,
   currentUserController,
+  startRegistrationController,
+  resumeRegistrationController,
+  completeRegistrationController,
 } from '../controllers/auth.controller.js';
 import {
   createUser,
@@ -60,6 +66,37 @@ const loginLimiter = rateLimit({
     },
   },
 });
+const registrationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Too many registration attempts; try again later',
+    },
+  },
+});
+apiRouter.post(
+  '/auth/register/start',
+  registrationLimiter,
+  validate(hospitalRegistrationSchema),
+  asyncHandler(startRegistrationController),
+);
+apiRouter.post(
+  '/auth/register/resume',
+  registrationLimiter,
+  validate(registrationResumeSchema),
+  asyncHandler(resumeRegistrationController),
+);
+apiRouter.post(
+  '/auth/register/complete',
+  registrationLimiter,
+  validate(registrationCompleteSchema),
+  asyncHandler(completeRegistrationController),
+);
 apiRouter.post(
   '/auth/login',
   loginLimiter,
@@ -90,19 +127,41 @@ apiRouter.post(
   validate(assetSchema),
   asyncHandler(createAsset),
 );
-apiRouter.post('/assets/import', authorize(ROLES.ADMIN), workOrderEvidenceUpload.single('file'), asyncHandler(importAssets));
+apiRouter.post(
+  '/assets/import',
+  authorize(ROLES.ADMIN),
+  workOrderEvidenceUpload.single('file'),
+  asyncHandler(importAssets),
+);
 apiRouter.get('/assets', validate(listSchema), asyncHandler(listAssets));
-apiRouter.get('/assets/export.xlsx', authorize(ROLES.ADMIN), asyncHandler(exportAssets));
+apiRouter.get(
+  '/assets/export.xlsx',
+  authorize(ROLES.ADMIN),
+  asyncHandler(exportAssets),
+);
 apiRouter.get(
   '/assets/:id/qr',
   authorize(ROLES.ADMIN),
   validate(idSchema),
   asyncHandler(getAssetQr),
 );
-apiRouter.get('/assets/:id/scan', validate(idSchema), asyncHandler(getAssetScan));
-apiRouter.post('/assets/:id/scans', validate(scanSchema), asyncHandler(recordAssetScan));
+apiRouter.get(
+  '/assets/:id/scan',
+  validate(idSchema),
+  asyncHandler(getAssetScan),
+);
+apiRouter.post(
+  '/assets/:id/scans',
+  validate(scanSchema),
+  asyncHandler(recordAssetScan),
+);
 apiRouter.get('/assets/:id', validate(idSchema), asyncHandler(getAsset));
-apiRouter.patch('/assets/:id', authorize(ROLES.ADMIN), validate(assetUpdateSchema), asyncHandler(updateAsset));
+apiRouter.patch(
+  '/assets/:id',
+  authorize(ROLES.ADMIN),
+  validate(assetUpdateSchema),
+  asyncHandler(updateAsset),
+);
 apiRouter.patch(
   '/assets/:id/archive',
   authorize(ROLES.ADMIN),

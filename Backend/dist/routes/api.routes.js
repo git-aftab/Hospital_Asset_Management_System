@@ -3,8 +3,8 @@ import rateLimit from 'express-rate-limit';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/async-handler.js';
-import { loginSchema, userSchema, locationSchema, assetSchema, assetUpdateSchema, faultSchema, transitionSchema, idSchema, scanSchema, evidenceSchema, listSchema, } from '../validators/schemas.js';
-import { loginController, logoutController, currentUserController, } from '../controllers/auth.controller.js';
+import { loginSchema, userSchema, locationSchema, assetSchema, assetUpdateSchema, faultSchema, transitionSchema, idSchema, scanSchema, evidenceSchema, listSchema, hospitalRegistrationSchema, registrationResumeSchema, registrationCompleteSchema, } from '../validators/schemas.js';
+import { loginController, logoutController, currentUserController, startRegistrationController, resumeRegistrationController, completeRegistrationController, } from '../controllers/auth.controller.js';
 import { createUser, listUsers, createLocation, listLocations, createAsset, listAssets, getAsset, getAssetScan, getAssetQr, createFault, listWorkOrders, transitionWorkOrder, archiveAsset, updateAsset, listNotifications, recordAssetScan, addWorkOrderEvidence, downloadWorkOrderEvidence, importAssets, exportAssets, } from '../controllers/resources.controller.js';
 import { ROLES } from '../constants/roles.js';
 import { workOrderEvidenceUpload } from '../middleware/upload.js';
@@ -22,6 +22,22 @@ const loginLimiter = rateLimit({
         },
     },
 });
+const registrationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: {
+        success: false,
+        error: {
+            code: 'RATE_LIMITED',
+            message: 'Too many registration attempts; try again later',
+        },
+    },
+});
+apiRouter.post('/auth/register/start', registrationLimiter, validate(hospitalRegistrationSchema), asyncHandler(startRegistrationController));
+apiRouter.post('/auth/register/resume', registrationLimiter, validate(registrationResumeSchema), asyncHandler(resumeRegistrationController));
+apiRouter.post('/auth/register/complete', registrationLimiter, validate(registrationCompleteSchema), asyncHandler(completeRegistrationController));
 apiRouter.post('/auth/login', loginLimiter, validate(loginSchema), asyncHandler(loginController));
 apiRouter.post('/auth/logout', asyncHandler(logoutController));
 apiRouter.use(authenticate);

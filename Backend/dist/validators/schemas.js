@@ -9,6 +9,45 @@ export const loginSchema = z.object({
     params: z.object({}),
     query: z.object({}),
 });
+export const hospitalRegistrationSchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(1).max(160),
+        registrationNumber: z.string().trim().min(1).max(100),
+        registrationAuthority: z.string().trim().min(1).max(120),
+        hospitalType: z.string().trim().min(1).max(100),
+        yearEstablished: z
+            .number()
+            .int()
+            .min(1800)
+            .max(new Date().getFullYear())
+            .optional()
+            .nullable(),
+        numberOfBeds: z.number().int().min(0).max(1_000_000).optional().nullable(),
+        officialEmail: z.string().trim().email().max(254),
+        contactNumber: z.string().trim().min(7).max(30),
+        address: z.string().trim().min(1).max(300),
+        city: z.string().trim().min(1).max(120),
+        state: z.string().trim().min(1).max(120),
+        pinCode: z.string().trim().min(1).max(20),
+    }),
+    params: z.object({}),
+    query: z.object({}),
+});
+export const registrationResumeSchema = z.object({
+    body: z.object({ token: z.string().min(40).max(100) }),
+    params: z.object({}),
+    query: z.object({}),
+});
+export const registrationCompleteSchema = z.object({
+    body: z.object({
+        token: z.string().min(40).max(100),
+        adminName: z.string().trim().min(1).max(120),
+        adminEmail: z.string().trim().email().max(254),
+        adminPassword: z.string().min(12).max(128),
+    }),
+    params: z.object({}),
+    query: z.object({}),
+});
 export const userSchema = z.object({
     body: z.object({
         name: z.string().trim().min(1).max(120),
@@ -32,7 +71,9 @@ export const assetSchema = z.object({
     body: z.object({
         name: z.string().trim().min(1).max(160),
         model: z.string().max(120).optional(),
-        riskClass: z.enum(['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
+        riskClass: z
+            .enum(['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW'])
+            .default('MEDIUM'),
         purchaseCost: z.coerce.number().nonnegative().optional(),
         warrantyEnd: z.coerce.date().optional(),
         serial: z.string().max(120).optional(),
@@ -43,7 +84,8 @@ export const assetSchema = z.object({
     query: z.object({}),
 });
 export const assetUpdateSchema = z.object({
-    body: z.object({
+    body: z
+        .object({
         name: z.string().trim().min(1).max(160).optional(),
         model: z.string().max(120).optional(),
         serial: z.string().max(120).optional(),
@@ -52,7 +94,8 @@ export const assetUpdateSchema = z.object({
         purchaseCost: z.coerce.number().nonnegative().optional(),
         warrantyEnd: z.coerce.date().nullable().optional(),
         nextMaintenanceAt: z.coerce.date().nullable().optional(),
-    }).refine((data) => Object.keys(data).length > 0, 'At least one field is required'),
+    })
+        .refine((data) => Object.keys(data).length > 0, 'At least one field is required'),
     params: z.object({ id }),
     query: z.object({}),
 });
@@ -71,7 +114,13 @@ export const transitionSchema = z.object({
         diagnosis: z.string().max(4000).optional(),
         safetyCheck: z.boolean().optional(),
         safetyNotes: z.string().max(2000).optional(),
-        partsUsed: z.array(z.object({ name: z.string().trim().min(1).max(120), quantity: z.number().positive() })).max(50).optional(),
+        partsUsed: z
+            .array(z.object({
+            name: z.string().trim().min(1).max(120),
+            quantity: z.number().positive(),
+        }))
+            .max(50)
+            .optional(),
         labourMinutes: z.number().int().nonnegative().max(100000).optional(),
     }),
     params: z.object({ id }),
