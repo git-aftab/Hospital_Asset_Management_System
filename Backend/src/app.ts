@@ -18,7 +18,14 @@ app.use(cookieParser());
 app.use(
   pinoHttp({
     logger,
-    redact: ['req.headers.cookie', 'req.headers.authorization'],
+    quietReqLogger: true,
+    quietResLogger: true,
+    serializers: {
+      req: (req) => ({ id: req.id, method: req.method, path: req.url?.split('?')[0] }),
+      res: (res) => ({ statusCode: res.statusCode }),
+    },
+    customSuccessMessage: (req) => `${req.method} ${req.url?.split('?')[0]} completed`,
+    customErrorMessage: (req, _res, error) => `${req.method} ${req.url?.split('?')[0]} failed: ${error.message}`,
   }),
 );
 app.get('/health', (req, res) =>

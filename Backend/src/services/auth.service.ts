@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/user.js';
+import { Organisation } from '../models/organisation.js';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/api-error.js';
 
@@ -24,11 +25,13 @@ export async function login(email, password, orgId) {
       audience: 'hems-client',
     },
   );
+  const organisation = await Organisation.findById(user.orgId).select('name');
   return {
     token,
     user: {
       id: user.id,
       orgId: user.orgId,
+      hospitalName: organisation?.name ?? '',
       name: user.name,
       email: user.email,
       role: user.role,

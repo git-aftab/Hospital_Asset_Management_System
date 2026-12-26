@@ -19,6 +19,7 @@ import {
 import {
   loginController,
   logoutController,
+  currentUserController,
 } from '../controllers/auth.controller.js';
 import {
   createUser,
@@ -67,7 +68,7 @@ apiRouter.post(
 );
 apiRouter.post('/auth/logout', asyncHandler(logoutController));
 apiRouter.use(authenticate);
-apiRouter.get('/auth/me', (req, res) => res.json({ success: true, data: { user: req.user } }));
+apiRouter.get('/auth/me', asyncHandler(currentUserController));
 apiRouter.get('/notifications', asyncHandler(listNotifications));
 apiRouter.post(
   '/users',

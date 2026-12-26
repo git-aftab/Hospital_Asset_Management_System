@@ -11,6 +11,7 @@ const schema = z.object({
     COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
     FRONTEND_ORIGIN: z.string().url().optional(),
     LOG_LEVEL: z.string().default('info'),
+    REDIS_URL: z.string().url().optional(),
 });
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {

@@ -8,14 +8,18 @@ export function notFoundHandler(req, res) {
 export function errorHandler(error, req, res, next) {
     if (res.headersSent)
         return next(error);
-    const status = Number.isInteger(error.statusCode) ? error.statusCode : 500;
+    const status = Number.isInteger(error.statusCode)
+        ? error.statusCode
+        : error.code === 'LIMIT_FILE_SIZE'
+            ? 413
+            : 500;
     if (status >= 500)
         logger.error({ err: error, method: req.method, path: req.path }, 'Request failed');
     res.status(status).json({
         success: false,
         error: {
-            code: status >= 500 ? 'INTERNAL_ERROR' : (error.code ?? 'REQUEST_ERROR'),
-            message: status >= 500 ? 'An unexpected error occurred' : error.message,
+            code: status >= 500 ? 'INTERNAL_ERROR' : (error.code === 'LIMIT_FILE_SIZE' ? 'FILE_TOO_LARGE' : (error.code ?? 'REQUEST_ERROR')),
+            message: status >= 500 ? 'An unexpected error occurred' : (error.code === 'LIMIT_FILE_SIZE' ? 'Evidence file must be 10 MB or smaller' : error.message),
         },
     });
 }

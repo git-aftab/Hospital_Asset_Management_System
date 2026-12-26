@@ -4,6 +4,7 @@ export const loginSchema = z.object({
     body: z.object({
         email: z.string().email().max(254),
         password: z.string().min(1).max(128),
+        orgId: id.optional(),
     }),
     params: z.object({}),
     query: z.object({}),
@@ -31,11 +32,28 @@ export const assetSchema = z.object({
     body: z.object({
         name: z.string().trim().min(1).max(160),
         model: z.string().max(120).optional(),
+        riskClass: z.enum(['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
+        purchaseCost: z.coerce.number().nonnegative().optional(),
+        warrantyEnd: z.coerce.date().optional(),
         serial: z.string().max(120).optional(),
         locationId: id,
         assetCode: z.string().trim().min(1).max(80).optional(),
     }),
     params: z.object({}),
+    query: z.object({}),
+});
+export const assetUpdateSchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(1).max(160).optional(),
+        model: z.string().max(120).optional(),
+        serial: z.string().max(120).optional(),
+        locationId: id.optional(),
+        riskClass: z.enum(['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW']).optional(),
+        purchaseCost: z.coerce.number().nonnegative().optional(),
+        warrantyEnd: z.coerce.date().nullable().optional(),
+        nextMaintenanceAt: z.coerce.date().nullable().optional(),
+    }).refine((data) => Object.keys(data).length > 0, 'At least one field is required'),
+    params: z.object({ id }),
     query: z.object({}),
 });
 export const faultSchema = z.object({
@@ -48,10 +66,13 @@ export const faultSchema = z.object({
 });
 export const transitionSchema = z.object({
     body: z.object({
-        action: z.enum(['assign', 'start', 'complete', 'verify']),
+        action: z.enum(['assign', 'acknowledge', 'start', 'complete', 'verify']),
         assignedTo: id.optional(),
         diagnosis: z.string().max(4000).optional(),
         safetyCheck: z.boolean().optional(),
+        safetyNotes: z.string().max(2000).optional(),
+        partsUsed: z.array(z.object({ name: z.string().trim().min(1).max(120), quantity: z.number().positive() })).max(50).optional(),
+        labourMinutes: z.number().int().nonnegative().max(100000).optional(),
     }),
     params: z.object({ id }),
     query: z.object({}),
@@ -59,6 +80,16 @@ export const transitionSchema = z.object({
 export const idSchema = z.object({
     body: z.object({}).optional(),
     params: z.object({ id }),
+    query: z.object({}),
+});
+export const scanSchema = z.object({
+    body: z.object({ scannedAt: z.coerce.date().optional() }),
+    params: z.object({ id }),
+    query: z.object({}),
+});
+export const evidenceSchema = z.object({
+    body: z.object({}).optional(),
+    params: z.object({ id, evidenceId: id }),
     query: z.object({}),
 });
 export const listSchema = z.object({
