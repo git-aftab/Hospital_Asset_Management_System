@@ -217,6 +217,66 @@ export async function listAssets(req, res) {
     ]);
     return response(res, { assets, pagination: { page, limit, total } });
 }
+export async function getDashboardSummary(req, res) {
+    const orgId = req.user.orgId;
+    const now = new Date();
+    if (req.user.role === 'ENGINEER') {
+        const assignedFilter = { orgId, assignedTo: req.user.id };
+        const activeFilter = { ...assignedFilter, status: { $ne: 'CLOSED' } };
+        const [assigned, acknowledged, inProgress, overdue, waitingVerification, workOrders] = await Promise.all([
+            WorkOrder.countDocuments({ ...assignedFilter, status: 'ASSIGNED' }),
+            WorkOrder.countDocuments({ ...assignedFilter, status: 'ACKNOWLEDGED' }),
+            WorkOrder.countDocuments({ ...assignedFilter, status: 'IN_PROGRESS' }),
+            WorkOrder.countDocuments({ ...activeFilter, slaDueAt: { $lt: now } }),
+            WorkOrder.countDocuments({ ...assignedFilter, status: 'REPAIR_COMPLETE' }),
+            WorkOrder.find(assignedFilter)
+                .populate('assetId', 'assetCode name')
+                .populate('reportedBy', 'name')
+                .sort({ reportedAt: -1 })
+                .limit(8),
+        ]);
+        return response(res, {
+            role: 'ENGINEER',
+            metrics: { assigned, acknowledged, inProgress, overdue, waitingVerification },
+            workOrders,
+        });
+    }
+    const activeOrders = { orgId, status: { $ne: 'CLOSED' } };
+    const [totalAssets, availableAssets, maintenanceAssets, unsafeAssets, openWorkOrders, overdueWorkOrders, awaitingVerification, teamMembers, assets, workOrders] = await Promise.all([
+        Asset.countDocuments({ orgId, archivedAt: null }),
+        Asset.countDocuments({ orgId, archivedAt: null, status: 'ACTIVE', safetyState: 'SAFE' }),
+        Asset.countDocuments({ orgId, archivedAt: null, status: 'MAINTENANCE' }),
+        Asset.countDocuments({ orgId, archivedAt: null, safetyState: { $ne: 'SAFE' } }),
+        WorkOrder.countDocuments(activeOrders),
+        WorkOrder.countDocuments({ ...activeOrders, slaDueAt: { $lt: now } }),
+        WorkOrder.countDocuments({ orgId, status: 'REPAIR_COMPLETE' }),
+        User.countDocuments({ orgId }),
+        Asset.find({ orgId, archivedAt: null })
+            .populate('locationId', 'building floor room')
+            .sort({ createdAt: -1 })
+            .limit(6),
+        WorkOrder.find(activeOrders)
+            .populate('assetId', 'assetCode name')
+            .populate('assignedTo', 'name')
+            .sort({ reportedAt: -1 })
+            .limit(6),
+    ]);
+    return response(res, {
+        role: 'ADMIN',
+        metrics: {
+            totalAssets,
+            availableAssets,
+            maintenanceAssets,
+            unsafeAssets,
+            openWorkOrders,
+            overdueWorkOrders,
+            awaitingVerification,
+            teamMembers,
+        },
+        assets,
+        workOrders,
+    });
+}
 export async function getAssetScan(req, res) {
     const asset = await Asset.findOne({ _id: req.validated.params.id, orgId: req.user.orgId, archivedAt: null })
         .populate('locationId', 'building floor room');

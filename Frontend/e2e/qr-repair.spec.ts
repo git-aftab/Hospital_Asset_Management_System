@@ -31,6 +31,7 @@ test("nurse scans an asset and reports a breakdown", async ({ page }) => {
               orgId: "64b000000000000000000001",
               role: "NURSE",
               name: "Ward Nurse",
+              hospitalName: "Example Hospital",
             },
           },
         },
@@ -94,6 +95,7 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
               orgId: "64b000000000000000000001",
               role: "ADMIN",
               name: "Biomedical Head",
+              hospitalName: "Example Hospital",
             },
           },
         },
@@ -157,4 +159,111 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
   await expect(page.getByText("HMS-PUMP-01")).toBeVisible();
   await page.getByRole("button", { name: "Scan", exact: true }).click();
   await expect(page.getByText("Safe to use")).toBeVisible();
+});
+
+test("hospital registration collects details, creates its first admin, and logs in", async ({ page }) => {
+  const hospitalDetails = {
+    name: "Example City Hospital",
+    registrationNumber: "REG-2026-01",
+    registrationAuthority: "State Health Authority",
+    hospitalType: "Multi-speciality",
+    yearEstablished: null,
+    numberOfBeds: null,
+    officialEmail: "office@example.org",
+    contactNumber: "+91 9876543210",
+    address: "1 Hospital Road",
+    city: "Example City",
+    state: "Example State",
+    pinCode: "123456",
+  };
+  let started = false;
+  let completed = false;
+  await page.route("http://localhost:4000/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/auth/me")) {
+      await route.fulfill({ status: 401, json: { success: false, error: { message: "Authentication required" } } });
+    } else if (url.pathname.endsWith("/auth/register/start")) {
+      started = true;
+      await route.fulfill({
+        status: 201,
+        json: { success: true, data: { token: "r".repeat(43), expiresAt: new Date(Date.now() + 600_000).toISOString() } },
+      });
+    } else if (url.pathname.endsWith("/auth/register/resume")) {
+      await route.fulfill({
+        json: { success: true, data: { hospitalDetails, expiresAt: new Date(Date.now() + 600_000).toISOString() } },
+      });
+    } else if (url.pathname.endsWith("/auth/register/complete")) {
+      completed = true;
+      await route.fulfill({
+        status: 201,
+        json: {
+          success: true,
+          data: { user: { id: "64b000000000000000000010", orgId: "64b000000000000000000001", name: "First Admin", hospitalName: hospitalDetails.name, role: "ADMIN" } },
+        },
+      });
+    } else {
+      await route.fulfill({ json: { success: true, data: {} } });
+    }
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Register a hospital" }).click();
+  await page.getByLabel("Hospital name").fill(hospitalDetails.name);
+  await page.getByLabel("Hospital registration number").fill(hospitalDetails.registrationNumber);
+  await page.getByLabel("Registration authority").fill(hospitalDetails.registrationAuthority);
+  await page.getByLabel("Hospital type").fill(hospitalDetails.hospitalType);
+  await page.getByLabel("Official email").fill(hospitalDetails.officialEmail);
+  await page.getByLabel("Contact number").fill(hospitalDetails.contactNumber);
+  await page.getByLabel("Address").fill(hospitalDetails.address);
+  await page.getByLabel("City").fill(hospitalDetails.city);
+  await page.getByLabel("State").fill(hospitalDetails.state);
+  await page.getByLabel("PIN code").fill(hospitalDetails.pinCode);
+  await page.getByRole("button", { name: "Continue to administrator" }).click();
+  await expect(page.getByRole("heading", { name: "First administrator" })).toBeVisible();
+  expect(started).toBe(true);
+  await page.getByLabel("Administrator name").fill("First Admin");
+  await page.getByLabel("Administrator email").fill("admin@example.org");
+  await page.getByLabel("Password (12 or more characters)").fill("long-test-password");
+  await page.getByRole("button", { name: "Create hospital and administrator" }).click();
+  await expect(page.getByText(hospitalDetails.name).first()).toBeVisible();
+  expect(completed).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem("hems_pending_registration_token"))).toBeNull();
+});
+
+test("resumes a pending hospital registration after the page reloads", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("hems_pending_registration_token", "r".repeat(43)));
+  await page.route("http://localhost:4000/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/auth/me")) {
+      await route.fulfill({ status: 401, json: { success: false, error: { message: "Authentication required" } } });
+    } else if (url.pathname.endsWith("/auth/register/resume")) {
+      await route.fulfill({
+        json: {
+          success: true,
+          data: {
+            hospitalDetails: {
+              name: "Resume Hospital",
+              registrationNumber: "REG-1",
+              registrationAuthority: "Authority",
+              hospitalType: "Clinic",
+              officialEmail: "office@example.org",
+              contactNumber: "1234567890",
+              address: "Main Street",
+              city: "City",
+              state: "State",
+              pinCode: "123456",
+            },
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          },
+        },
+      });
+    } else {
+      await route.fulfill({ json: { success: true, data: {} } });
+    }
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Register a hospital" }).click();
+  await expect(page.getByRole("heading", { name: "First administrator" })).toBeVisible();
+  await expect(page.getByText("Resume Hospital").first()).toBeVisible();
 });

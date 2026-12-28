@@ -5,7 +5,7 @@ import { validate } from '../middleware/validate.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { loginSchema, userSchema, locationSchema, assetSchema, assetUpdateSchema, faultSchema, transitionSchema, idSchema, scanSchema, evidenceSchema, listSchema, hospitalRegistrationSchema, registrationResumeSchema, registrationCompleteSchema, } from '../validators/schemas.js';
 import { loginController, logoutController, currentUserController, startRegistrationController, resumeRegistrationController, completeRegistrationController, } from '../controllers/auth.controller.js';
-import { createUser, listUsers, createLocation, listLocations, createAsset, listAssets, getAsset, getAssetScan, getAssetQr, createFault, listWorkOrders, transitionWorkOrder, archiveAsset, updateAsset, listNotifications, recordAssetScan, addWorkOrderEvidence, downloadWorkOrderEvidence, importAssets, exportAssets, } from '../controllers/resources.controller.js';
+import { createUser, listUsers, createLocation, listLocations, createAsset, listAssets, getAsset, getAssetScan, getAssetQr, createFault, listWorkOrders, transitionWorkOrder, archiveAsset, updateAsset, listNotifications, recordAssetScan, addWorkOrderEvidence, downloadWorkOrderEvidence, importAssets, exportAssets, getDashboardSummary, } from '../controllers/resources.controller.js';
 import { ROLES } from '../constants/roles.js';
 import { workOrderEvidenceUpload } from '../middleware/upload.js';
 export const apiRouter = Router();
@@ -42,6 +42,7 @@ apiRouter.post('/auth/login', loginLimiter, validate(loginSchema), asyncHandler(
 apiRouter.post('/auth/logout', asyncHandler(logoutController));
 apiRouter.use(authenticate);
 apiRouter.get('/auth/me', asyncHandler(currentUserController));
+apiRouter.get('/dashboard', authorize(ROLES.ADMIN, ROLES.ENGINEER), asyncHandler(getDashboardSummary));
 apiRouter.get('/notifications', asyncHandler(listNotifications));
 apiRouter.post('/users', authorize(ROLES.ADMIN), validate(userSchema), asyncHandler(createUser));
 apiRouter.get('/users', authorize(ROLES.ADMIN), asyncHandler(listUsers));

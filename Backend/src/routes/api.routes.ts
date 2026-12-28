@@ -48,6 +48,7 @@ import {
   downloadWorkOrderEvidence,
   importAssets,
   exportAssets,
+  getDashboardSummary,
 } from '../controllers/resources.controller.js';
 import { ROLES } from '../constants/roles.js';
 import { workOrderEvidenceUpload } from '../middleware/upload.js';
@@ -106,6 +107,7 @@ apiRouter.post(
 apiRouter.post('/auth/logout', asyncHandler(logoutController));
 apiRouter.use(authenticate);
 apiRouter.get('/auth/me', asyncHandler(currentUserController));
+apiRouter.get('/dashboard', authorize(ROLES.ADMIN, ROLES.ENGINEER), asyncHandler(getDashboardSummary));
 apiRouter.get('/notifications', asyncHandler(listNotifications));
 apiRouter.post(
   '/users',

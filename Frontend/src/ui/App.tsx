@@ -1,15 +1,30 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, AppBar, Box, Button, Card, CardContent, Chip, Container, Divider, FormControlLabel,
-  Link, MenuItem, Paper, Stack, Switch, TextField, Toolbar, Typography,
+  Accordion, AccordionDetails, AccordionSummary, Alert, AppBar, Box, Button, Card, CardContent,
+  Chip, Container, Divider, FormControlLabel, Link, MenuItem, Paper, Stack, Switch, Table,
+  TableBody, TableCell, TableHead, TableRow, TextField, Toolbar, Typography,
 } from '@mui/material';
 import { api, API_BASE } from '../api';
 import { offlineDb, type ScanResult } from '../offline';
 import { QrCamera } from './QrCamera';
 
 type Role = 'ADMIN' | 'ENGINEER' | 'NURSE';
-interface User { id: string; orgId: string; name?: string; email?: string; role: Role }
+interface User { id: string; orgId: string; name: string; hospitalName: string; role: Role }
+interface HospitalRegistration {
+  name: string;
+  registrationNumber: string;
+  registrationAuthority: string;
+  hospitalType: string;
+  yearEstablished: number | null;
+  numberOfBeds: number | null;
+  officialEmail: string;
+  contactNumber: string;
+  address: string;
+  city: string;
+  state: string;
+  pinCode: string;
+}
 interface LocationRecord { _id: string; building: string; floor: string; room: string }
 interface AssetRecord {
   _id: string;
@@ -20,6 +35,7 @@ interface AssetRecord {
   serial?: string;
   status: string;
   riskClass: string;
+  safetyState?: string;
   locationId?: LocationRecord | string;
 }
 interface WorkOrder {
@@ -45,7 +61,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [loginError, setLoginError] = useState('');
-  const [view, setView] = useState<'scan' | 'work' | 'assets'>('scan');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [view, setView] = useState<'dashboard' | 'scan' | 'work' | 'assets' | 'profile' | 'guide'>('scan');
   const [scanTarget, setScanTarget] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -53,7 +70,10 @@ export default function App() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    api<{ user: User }>('/auth/me').then((data) => setUser(data.user)).catch(() => setUser(null)).finally(() => setSessionLoading(false));
+    api<{ user: User }>('/auth/me').then((data) => {
+      setUser(data.user);
+      setView(data.user.role === 'NURSE' ? 'scan' : 'dashboard');
+    }).catch(() => setUser(null)).finally(() => setSessionLoading(false));
   }, []);
 
   const login = async (event: FormEvent) => {
@@ -62,6 +82,7 @@ export default function App() {
     try {
       const data = await api<{ user: User }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password, ...(orgId ? { orgId } : {}) }) });
       setUser(data.user);
+      setView(data.user.role === 'NURSE' ? 'scan' : 'dashboard');
     } catch (error) { setLoginError(error instanceof Error ? error.message : 'Sign in failed'); }
   };
   const logout = async () => {
@@ -71,6 +92,9 @@ export default function App() {
   };
 
   if (sessionLoading) return <Container sx={{ py: 8 }}><Typography>Loading HEMS…</Typography></Container>;
+  if (!user && authMode === 'register') return <Container maxWidth="md" sx={{ py: { xs: 2, sm: 5 } }}>
+    <RegistrationWizard onCompleted={(createdUser) => { setUser(createdUser); setView('dashboard'); }} onBackToLogin={() => setAuthMode('login')} />
+  </Container>;
   if (!user) return <Container maxWidth="sm" sx={{ py: { xs: 4, sm: 10 } }}>
     <Paper elevation={2} sx={{ p: { xs: 3, sm: 5 } }}>
       <Typography variant="h4" fontWeight={700} gutterBottom>HEMS</Typography>
@@ -82,6 +106,7 @@ export default function App() {
           <TextField label="Organisation ID (if prompted by your hospital)" value={orgId} onChange={(e) => setOrgId(e.target.value)} />
           {loginError && <Alert severity="error">{loginError}</Alert>}
           <Button type="submit" variant="contained" size="large">Sign in</Button>
+          <Button onClick={() => setAuthMode('register')}>Register a hospital</Button>
         </Stack>
       </Box>
     </Paper>
@@ -90,18 +115,381 @@ export default function App() {
   return <>
     <AppBar position="sticky" color="primary" elevation={1}>
       <Toolbar sx={{ gap: 1, flexWrap: 'wrap' }}>
-        <Typography variant="h6" fontWeight={700} sx={{ flexGrow: 1 }}>HEMS</Typography>
+      <Typography variant="h6" fontWeight={700} sx={{ flexGrow: 1 }}>{user.hospitalName}</Typography>
+        <Button color="inherit" onClick={() => setView('dashboard')}>Home</Button>
         <Button color="inherit" onClick={() => setView('scan')}>Scan / Report</Button>
         <Button color="inherit" onClick={() => setView('assets')}>Assets</Button>
         <Button color="inherit" onClick={() => setView('work')}>Work orders</Button>
-        <Chip size="small" label={`${user.name ?? user.email ?? 'User'} · ${user.role}`} sx={{ color: 'white', bgcolor: 'rgba(255,255,255,.14)' }} />
+        <Button color="inherit" onClick={() => setView('profile')}>Profile</Button>
         <Button color="inherit" onClick={logout}>Sign out</Button>
       </Toolbar>
     </AppBar>
-    <Container component="main" maxWidth="md" sx={{ py: { xs: 2, sm: 4 } }}>
-      {view === 'scan' ? <ScanPanel user={user} initialCode={scanTarget} /> : view === 'assets' ? <AssetRegister user={user} onScan={(id) => { setScanTarget(id); setView('scan'); }} /> : <WorkBoard user={user} />}
+    <Container component="main" maxWidth="lg" sx={{ py: { xs: 2, sm: 4 } }}>
+      {view === 'dashboard' && user.role === 'ADMIN' ? <AdminDashboard user={user} onNavigate={setView} />
+        : view === 'dashboard' && user.role === 'ENGINEER' ? <EngineerDashboard user={user} onNavigate={setView} />
+        : view === 'scan' || view === 'dashboard' ? <ScanPanel user={user} initialCode={scanTarget} />
+        : view === 'assets' ? <AssetRegister user={user} onScan={(id) => { setScanTarget(id); setView('scan'); }} />
+          : view === 'work' ? <WorkBoard user={user} />
+            : view === 'profile' ? <ProfilePage user={user} onGuide={() => setView('guide')} />
+              : <UserGuide onBack={() => setView('profile')} />}
     </Container>
   </>;
+}
+
+interface DashboardMetricsAdmin {
+  totalAssets: number;
+  availableAssets: number;
+  maintenanceAssets: number;
+  unsafeAssets: number;
+  openWorkOrders: number;
+  overdueWorkOrders: number;
+  awaitingVerification: number;
+  teamMembers: number;
+}
+
+interface DashboardMetricsEngineer {
+  assigned: number;
+  acknowledged: number;
+  inProgress: number;
+  overdue: number;
+  waitingVerification: number;
+}
+
+function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'profile' | 'guide') => void }) {
+  const dashboardQuery = useQuery({
+    queryKey: ['dashboard', user.orgId, user.role],
+    queryFn: () => api<{ metrics: DashboardMetricsAdmin; assets: AssetRecord[]; workOrders: WorkOrder[] }>('/dashboard'),
+    staleTime: 30_000,
+  });
+  const dashboard = dashboardQuery.data;
+  const firstName = user.name.trim().split(/\s+/)[0] || 'there';
+  const dateLabel = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
+
+  return <Stack spacing={{ xs: 2, sm: 3 }}>
+    <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" gap={2}>
+      <Box>
+        <Typography variant="h4" fontWeight={750}>Good day, {firstName}</Typography>
+        <Typography color="text.secondary">Hospital operations overview · {dateLabel}</Typography>
+      </Box>
+      <Stack direction="row" spacing={1}>
+        <Button variant="outlined" onClick={() => void dashboardQuery.refetch()}>Refresh</Button>
+        <Button variant="contained" onClick={() => onNavigate('assets')}>Add equipment</Button>
+      </Stack>
+    </Stack>
+
+    {dashboardQuery.isLoading && <Typography color="text.secondary">Loading your hospital overview…</Typography>}
+    {dashboardQuery.error && <Alert severity="error">{dashboardQuery.error.message}</Alert>}
+    {dashboard && <>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
+        <DashboardMetric label="Equipment" value={dashboard.metrics.totalAssets} detail="Registered assets" tint="#e9f2f8" />
+        <DashboardMetric label="Available" value={dashboard.metrics.availableAssets} detail="Ready for use" tint="#e9f6ef" />
+        <DashboardMetric label="In maintenance" value={dashboard.metrics.maintenanceAssets} detail="Under repair" tint="#fff3df" />
+        <DashboardMetric label="Safety hold" value={dashboard.metrics.unsafeAssets} detail="Do not use" tint="#fdecec" accent="#b42318" />
+      </Box>
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.35fr) minmax(280px, .8fr)' }, gap: 2 }}>
+        <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
+            <Box><Typography variant="h6" fontWeight={700}>Equipment inventory</Typography><Typography variant="body2" color="text.secondary">Recently added to your hospital</Typography></Box>
+            <Button onClick={() => onNavigate('assets')}>View all</Button>
+          </Stack>
+          {dashboard.assets.length === 0 ? <DashboardEmpty title="No equipment registered yet" detail="Add the first asset to start tracking hospital equipment." action="Add equipment" onClick={() => onNavigate('assets')} /> : <Stack divider={<Divider />}>
+            {dashboard.assets.map((asset) => {
+              const location = typeof asset.locationId === 'object' ? asset.locationId : undefined;
+              return <Stack key={asset._id} direction="row" alignItems="center" spacing={1.5} sx={{ py: 1.5 }}>
+                <Box sx={{ width: 42, height: 42, flexShrink: 0, display: 'grid', placeItems: 'center', borderRadius: 2, bgcolor: '#e9f2f8', color: 'primary.main', fontWeight: 700 }}>EQ</Box>
+                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                  <Typography fontWeight={650} noWrap>{asset.name}</Typography>
+                  <Typography variant="body2" color="text.secondary" noWrap>{asset.assetCode} · {location ? `${location.building} · ${location.room}` : 'Location not set'}</Typography>
+                </Box>
+                <Chip size="small" label={asset.status === 'MAINTENANCE' ? 'Maintenance' : asset.status === 'RETIRED' ? 'Retired' : asset.safetyState && asset.safetyState !== 'SAFE' ? 'Safety hold' : 'Active'} color={asset.status === 'MAINTENANCE' ? 'warning' : asset.status === 'RETIRED' ? 'default' : asset.safetyState && asset.safetyState !== 'SAFE' ? 'error' : 'success'} variant="outlined" />
+              </Stack>;
+            })}
+          </Stack>}
+        </Paper>
+
+        <Stack spacing={2}>
+          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3 }}>
+            <Typography variant="h6" fontWeight={700} gutterBottom>Work queue</Typography>
+            <Stack spacing={1}>
+              <DashboardCount label="Open work orders" value={dashboard.metrics.openWorkOrders} />
+              <DashboardCount label="Past SLA" value={dashboard.metrics.overdueWorkOrders} tone={dashboard.metrics.overdueWorkOrders ? 'error' : 'default'} />
+              <DashboardCount label="Awaiting ward verification" value={dashboard.metrics.awaitingVerification} />
+            </Stack>
+            <Button fullWidth variant="contained" sx={{ mt: 2 }} onClick={() => onNavigate('work')}>Review work orders</Button>
+          </Paper>
+          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3 }}>
+            <Typography variant="h6" fontWeight={700}>Your team</Typography>
+            <Typography color="text.secondary" sx={{ mt: .5 }}>{dashboard.metrics.teamMembers} account{dashboard.metrics.teamMembers === 1 ? '' : 's'} in this hospital</Typography>
+            <Button sx={{ mt: 1, px: 0 }} onClick={() => onNavigate('work')}>Manage users and assignments</Button>
+          </Paper>
+        </Stack>
+      </Box>
+    </>}
+  </Stack>;
+}
+
+function EngineerDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'profile' | 'guide') => void }) {
+  const dashboardQuery = useQuery({
+    queryKey: ['dashboard', user.orgId, user.role, user.id],
+    queryFn: () => api<{ metrics: DashboardMetricsEngineer; workOrders: WorkOrder[] }>('/dashboard'),
+    staleTime: 15_000,
+  });
+  const dashboard = dashboardQuery.data;
+  const firstName = user.name.trim().split(/\s+/)[0] || 'there';
+  return <Stack spacing={{ xs: 2, sm: 3 }}>
+    <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} justifyContent="space-between" gap={2}>
+      <Box>
+        <Typography variant="h4" fontWeight={750}>Repair desk, {firstName}</Typography>
+        <Typography color="text.secondary">Your assigned equipment work and response deadlines.</Typography>
+      </Box>
+      <Stack direction="row" spacing={1}>
+        <Button variant="outlined" onClick={() => void dashboardQuery.refetch()}>Refresh</Button>
+        <Button variant="contained" onClick={() => onNavigate('work')}>Open work queue</Button>
+      </Stack>
+    </Stack>
+    {dashboardQuery.isLoading && <Typography color="text.secondary">Loading your repair queue…</Typography>}
+    {dashboardQuery.error && <Alert severity="error">{dashboardQuery.error.message}</Alert>}
+    {dashboard && <>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
+        <DashboardMetric label="Assigned" value={dashboard.metrics.assigned + dashboard.metrics.acknowledged + dashboard.metrics.inProgress + dashboard.metrics.waitingVerification} detail="Tickets in your queue" tint="#e9f2f8" />
+        <DashboardMetric label="In progress" value={dashboard.metrics.inProgress} detail="Repair underway" tint="#e9f6ef" />
+        <DashboardMetric label="SLA overdue" value={dashboard.metrics.overdue} detail="Needs attention" tint="#fdecec" accent="#b42318" />
+        <DashboardMetric label="Ready for check" value={dashboard.metrics.waitingVerification} detail="Repair completed" tint="#fff3df" />
+      </Box>
+      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3 }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
+          <Box><Typography variant="h6" fontWeight={700}>Assigned work</Typography><Typography variant="body2" color="text.secondary">Start with the ticket that needs attention first.</Typography></Box>
+          <Button onClick={() => onNavigate('work')}>View queue</Button>
+        </Stack>
+        {dashboard.workOrders.length === 0 ? <DashboardEmpty title="Your queue is clear" detail="Newly assigned repair tickets will appear here." /> : <Stack divider={<Divider />}>
+          {dashboard.workOrders.map((order) => {
+            const overdue = order.status !== 'CLOSED' && new Date(order.slaDueAt).getTime() < Date.now();
+            return <Stack key={order._id} direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1.5} sx={{ py: 1.75 }}>
+              <Box sx={{ width: 42, height: 42, flexShrink: 0, display: 'grid', placeItems: 'center', borderRadius: 2, bgcolor: overdue ? '#fdecec' : '#e9f2f8', color: overdue ? 'error.main' : 'primary.main', fontWeight: 700 }}>WO</Box>
+              <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+                  <Typography fontWeight={700}>{displayRef(order.assetId)}</Typography>
+                  <Chip size="small" label={order.status.replaceAll('_', ' ')} color={overdue ? 'error' : order.status === 'IN_PROGRESS' ? 'primary' : order.status === 'REPAIR_COMPLETE' ? 'success' : 'default'} />
+                  <Chip size="small" variant="outlined" label={`${order.urgency} priority`} />
+                </Stack>
+                <Typography variant="body2" sx={{ mt: .4 }}>{order.fault}</Typography>
+                <Typography variant="caption" color={overdue ? 'error.main' : 'text.secondary'}>Due {new Date(order.slaDueAt).toLocaleString()}{overdue ? ' · SLA overdue' : ''}</Typography>
+              </Box>
+              <Button variant={order.status === 'IN_PROGRESS' ? 'contained' : 'outlined'} onClick={() => onNavigate('work')}>{order.status === 'IN_PROGRESS' ? 'Continue repair' : order.status === 'REPAIR_COMPLETE' ? 'Review ticket' : 'Open ticket'}</Button>
+            </Stack>;
+          })}
+        </Stack>}
+      </Paper>
+    </>}
+  </Stack>;
+}
+
+function DashboardMetric({ label, value, detail, tint, accent }: { label: string; value: number; detail: string; tint: string; accent?: string }) {
+  return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, borderRadius: 3, bgcolor: tint, borderColor: 'transparent', minWidth: 0 }}>
+    <Typography variant="body2" color="text.secondary" noWrap>{label}</Typography>
+    <Typography variant="h4" fontWeight={750} sx={{ color: accent ?? 'text.primary', lineHeight: 1.2, mt: .5 }}>{value}</Typography>
+    <Typography variant="caption" color="text.secondary">{detail}</Typography>
+  </Paper>;
+}
+
+function DashboardCount({ label, value, tone = 'default' }: { label: string; value: number; tone?: 'error' | 'default' }) {
+  return <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ py: .5 }}>
+    <Typography variant="body2" color="text.secondary">{label}</Typography>
+    <Typography fontWeight={700} color={tone === 'error' ? 'error.main' : 'text.primary'}>{value}</Typography>
+  </Stack>;
+}
+
+function DashboardEmpty({ title, detail, action, onClick }: { title: string; detail: string; action?: string; onClick?: () => void }) {
+  return <Stack alignItems="flex-start" spacing={.5} sx={{ py: 2 }}>
+    <Typography fontWeight={650}>{title}</Typography>
+    <Typography variant="body2" color="text.secondary">{detail}</Typography>
+    {action && onClick && <Button sx={{ px: 0 }} onClick={onClick}>{action}</Button>}
+  </Stack>;
+}
+
+const emptyHospitalRegistration: HospitalRegistration = {
+  name: '',
+  registrationNumber: '',
+  registrationAuthority: '',
+  hospitalType: '',
+  yearEstablished: null,
+  numberOfBeds: null,
+  officialEmail: '',
+  contactNumber: '',
+  address: '',
+  city: '',
+  state: '',
+  pinCode: '',
+};
+const registrationStorageKey = 'hems_pending_registration_token';
+
+function RegistrationWizard({ onCompleted, onBackToLogin }: { onCompleted: (user: User) => void; onBackToLogin: () => void }) {
+  const [step, setStep] = useState<1 | 2>(1);
+  const [hospital, setHospital] = useState<HospitalRegistration>(emptyHospitalRegistration);
+  const [token, setToken] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [now, setNow] = useState(Date.now());
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const savedToken = localStorage.getItem(registrationStorageKey);
+    if (!savedToken) return;
+    api<{ hospitalDetails: HospitalRegistration; expiresAt: string }>('/auth/register/resume', {
+      method: 'POST',
+      body: JSON.stringify({ token: savedToken }),
+    }).then((data) => {
+      setHospital({ ...emptyHospitalRegistration, ...data.hospitalDetails });
+      setToken(savedToken);
+      setExpiresAt(data.expiresAt);
+      setStep(2);
+    }).catch((error: unknown) => {
+      const text = error instanceof Error ? error.message : 'Could not resume registration.';
+      if (text.toLowerCase().includes('expired')) localStorage.removeItem(registrationStorageKey);
+      setMessage(text);
+    });
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const remainingMs = expiresAt ? Math.max(0, new Date(expiresAt).getTime() - now) : 0;
+  const remainingMinutes = Math.ceil(remainingMs / 60_000);
+  useEffect(() => {
+    if (step !== 2 || !expiresAt || remainingMs > 0) return;
+    localStorage.removeItem(registrationStorageKey);
+    setToken('');
+    setExpiresAt('');
+    setStep(1);
+    setMessage('Your registration expired after 10 minutes. Please enter the hospital details again.');
+  }, [expiresAt, remainingMs, step]);
+
+  const startRegistration = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true); setMessage('');
+    try {
+      const data = await api<{ token: string; expiresAt: string }>('/auth/register/start', {
+        method: 'POST',
+        body: JSON.stringify(hospital),
+      });
+      localStorage.setItem(registrationStorageKey, data.token);
+      setToken(data.token);
+      setExpiresAt(data.expiresAt);
+      setStep(2);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not save hospital details'); }
+    finally { setBusy(false); }
+  };
+
+  const completeRegistration = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true); setMessage('');
+    try {
+      const data = await api<{ user: User }>('/auth/register/complete', {
+        method: 'POST',
+        body: JSON.stringify({ token, adminName, adminEmail, adminPassword }),
+      });
+      localStorage.removeItem(registrationStorageKey);
+      onCompleted(data.user);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Could not complete hospital registration';
+      setMessage(text);
+      if (text.toLowerCase().includes('expired')) {
+        localStorage.removeItem(registrationStorageKey);
+        setToken(''); setExpiresAt(''); setStep(1);
+      }
+    } finally { setBusy(false); }
+  };
+
+  return <Paper elevation={2} sx={{ p: { xs: 2, sm: 4 } }}>
+    <Stack spacing={2.5}>
+      <Box>
+        <Typography variant="h4" fontWeight={700}>Register your hospital</Typography>
+        <Typography color="text.secondary">Step {step} of 2 · Hospital details, then first administrator</Typography>
+      </Box>
+      {message && <Alert severity={message.toLowerCase().includes('expired') ? 'warning' : 'error'}>{message}</Alert>}
+      {step === 1 ? <Box component="form" onSubmit={startRegistration}>
+        <Stack spacing={2}>
+          <Typography variant="h6">Hospital information</Typography>
+          <TextField label="Hospital name" required inputProps={{ maxLength: 160 }} value={hospital.name} onChange={(e) => setHospital({ ...hospital, name: e.target.value })} />
+          <TextField label="Hospital registration number" required inputProps={{ maxLength: 100 }} value={hospital.registrationNumber} onChange={(e) => setHospital({ ...hospital, registrationNumber: e.target.value })} />
+          <TextField label="Registration authority" required inputProps={{ maxLength: 120 }} value={hospital.registrationAuthority} onChange={(e) => setHospital({ ...hospital, registrationAuthority: e.target.value })} />
+          <TextField label="Hospital type" required placeholder="Multi-speciality, speciality, clinic, etc." inputProps={{ maxLength: 100 }} value={hospital.hospitalType} onChange={(e) => setHospital({ ...hospital, hospitalType: e.target.value })} />
+          <TextField label="Year established (optional)" type="number" inputProps={{ min: 1800, max: new Date().getFullYear() }} value={hospital.yearEstablished ?? ''} onChange={(e) => setHospital({ ...hospital, yearEstablished: e.target.value ? Number(e.target.value) : null })} />
+          <TextField label="Number of beds (optional)" type="number" inputProps={{ min: 0 }} value={hospital.numberOfBeds ?? ''} onChange={(e) => setHospital({ ...hospital, numberOfBeds: e.target.value ? Number(e.target.value) : null })} />
+          <Divider />
+          <Typography variant="h6">Contact and address details</Typography>
+          <TextField label="Official email" type="email" required value={hospital.officialEmail} onChange={(e) => setHospital({ ...hospital, officialEmail: e.target.value })} />
+          <TextField label="Contact number" type="tel" required inputProps={{ minLength: 7, maxLength: 30 }} value={hospital.contactNumber} onChange={(e) => setHospital({ ...hospital, contactNumber: e.target.value })} />
+          <TextField label="Address" required multiline minRows={2} inputProps={{ maxLength: 300 }} value={hospital.address} onChange={(e) => setHospital({ ...hospital, address: e.target.value })} />
+          <TextField label="City" required value={hospital.city} onChange={(e) => setHospital({ ...hospital, city: e.target.value })} />
+          <TextField label="State" required value={hospital.state} onChange={(e) => setHospital({ ...hospital, state: e.target.value })} />
+          <TextField label="PIN code" required inputProps={{ maxLength: 20 }} value={hospital.pinCode} onChange={(e) => setHospital({ ...hospital, pinCode: e.target.value })} />
+          <Alert severity="info">Details are collected as entered. They are not verified. You have 10 minutes to complete the administrator step after continuing.</Alert>
+          <Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Continue to administrator'}</Button>
+        </Stack>
+      </Box> : <Box component="form" onSubmit={completeRegistration}>
+        <Stack spacing={2}>
+          <Typography variant="h6">First administrator</Typography>
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography fontWeight={600}>{hospital.name}</Typography>
+            <Typography variant="body2" color="text.secondary">{hospital.city}, {hospital.state} · {hospital.officialEmail}</Typography>
+          </Paper>
+          <Alert severity={remainingMinutes <= 2 ? 'warning' : 'info'}>Complete within {remainingMinutes} minute{remainingMinutes === 1 ? '' : 's'} or this registration will expire.</Alert>
+          <TextField label="Administrator name" required autoComplete="name" inputProps={{ maxLength: 120 }} value={adminName} onChange={(e) => setAdminName(e.target.value)} />
+          <TextField label="Administrator email" type="email" required autoComplete="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} />
+          <TextField label="Password (12 or more characters)" type="password" required autoComplete="new-password" inputProps={{ minLength: 12, maxLength: 128 }} value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
+          <Button type="submit" variant="contained" disabled={busy || remainingMs <= 0}>{busy ? 'Creating hospital…' : 'Create hospital and administrator'}</Button>
+        </Stack>
+      </Box>}
+      <Button onClick={onBackToLogin} sx={{ alignSelf: 'flex-start' }}>Back to sign in</Button>
+    </Stack>
+  </Paper>;
+}
+
+function ProfilePage({ user, onGuide }: { user: User; onGuide: () => void }) {
+  const rows = [
+    ['Name', user.name],
+    ['Hospital', user.hospitalName],
+    ['Role', user.role],
+    ['Organisation ID', user.orgId],
+  ];
+  return <Stack spacing={2}>
+    <Typography variant="h4" fontWeight={700}>Profile</Typography>
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+      <Stack divider={<Divider />}>
+        {rows.map(([label, value]) => <Box key={label} sx={{ py: 1.5 }}>
+          <Typography variant="caption" color="text.secondary">{label}</Typography>
+          <Typography sx={{ overflowWrap: 'anywhere' }}>{value}</Typography>
+        </Box>)}
+      </Stack>
+    </Paper>
+    <Button variant="outlined" onClick={onGuide} sx={{ alignSelf: 'flex-start' }}>Open user guide</Button>
+  </Stack>;
+}
+
+function UserGuide({ onBack }: { onBack: () => void }) {
+  return <Stack spacing={2}>
+    <Box><Button onClick={onBack}>Back to profile</Button><Typography variant="h4" fontWeight={700}>User guide</Typography><Typography color="text.secondary">Quick steps for the current HEMS workflows.</Typography></Box>
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+      <Stack spacing={2}>
+        <Box><Typography variant="h6">Sign in and roles</Typography><Typography>Sign in with the email and password provided by your administrator. Admins manage assets, locations, users, and assignments. Nurses scan equipment and report faults. Engineers acknowledge assigned tickets, perform repairs, and attach evidence.</Typography></Box>
+        <Divider />
+        <Box><Typography variant="h6">Register assets</Typography><Typography>Open Assets. Add the hospital location first, then register the asset with its name, optional code/model/serial, location, and risk class. Use Import XLSX for a batch or Export XLSX for a workbook based on current records.</Typography></Box>
+        <Divider />
+        <Box><Typography variant="h6">Scan and report a breakdown</Typography><Typography>Open Scan / Report, scan the QR label or enter the asset ID. Check the safe-to-use banner. Nurses can describe the fault, select urgency, and submit a report. Quarantined equipment shows a red Do Not Use warning.</Typography></Box>
+        <Divider />
+        <Box><Typography variant="h6">Work orders</Typography><Typography>Admins assign open tickets to an engineer. The assigned engineer acknowledges and starts the repair, records diagnosis, parts, labour, and a passing safety/performance check, then completes the repair. The reporting nurse verifies the repair to close the ticket. SLA overdue tickets are shown on the work board.</Typography></Box>
+        <Divider />
+        <Box><Typography variant="h6">Upload repair evidence</Typography><Typography>Assigned engineers and admins can attach a JPEG, PNG, WebP photo, or PDF service report to an open ticket. Evidence is available from that work order.</Typography></Box>
+      </Stack>
+    </Paper>
+  </Stack>;
 }
 
 function ScanPanel({ user, initialCode }: { user: User; initialCode: string }) {
@@ -300,7 +688,36 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
   };
 
   return <Stack spacing={2.5}>
-    <Box><Typography variant="h4" fontWeight={700}>Asset register</Typography><Typography color="text.secondary">Manage equipment records, locations, risk and QR access.</Typography>{user.role === 'ADMIN' && <Stack direction="row" spacing={1} sx={{ mt: 1 }}><Button component="label" variant="outlined">Import XLSX<input hidden type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { void importWorkbook(event.target.files?.[0]); event.target.value = ''; }} /></Button><Button variant="outlined" onClick={() => void exportWorkbook()}>Export XLSX</Button></Stack>}{importMessage && <Alert sx={{ mt: 1 }} severity={importMessage.startsWith('Could not') ? 'error' : 'info'}>{importMessage}</Alert>}</Box>
+    <Box>
+      <Typography variant="h4" fontWeight={700}>Asset register</Typography>
+      <Typography color="text.secondary">Manage equipment records, locations, risk and QR access.</Typography>
+      {user.role === 'ADMIN' && <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+        <Button component="label" variant="outlined">Import XLSX<input hidden type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { void importWorkbook(event.target.files?.[0]); event.target.value = ''; }} /></Button>
+        <Button variant="outlined" onClick={() => void exportWorkbook()}>Export XLSX</Button>
+      </Stack>}
+      {user.role === 'ADMIN' && <Accordion variant="outlined" sx={{ mt: 1 }}>
+        <AccordionSummary expandIcon={<span aria-hidden="true">▾</span>}><Typography>How to structure the XLSX file</Typography></AccordionSummary>
+        <AccordionDetails>
+          <Stack spacing={1.5}>
+            <Typography>Use the first worksheet. Put these exact column headers in row 1; header matching ignores capitalization.</Typography>
+            <Table size="small" aria-label="Asset upload workbook columns">
+              <TableHead><TableRow><TableCell>Header</TableCell><TableCell>Required</TableCell><TableCell>What to enter</TableCell></TableRow></TableHead>
+              <TableBody>
+                <TableRow><TableCell><code>name</code></TableCell><TableCell>Yes</TableCell><TableCell>Asset name</TableCell></TableRow>
+                <TableRow><TableCell><code>locationId</code></TableCell><TableCell>Yes</TableCell><TableCell>MongoDB ID of a location already created in this hospital</TableCell></TableRow>
+                <TableRow><TableCell><code>assetCode</code></TableCell><TableCell>No</TableCell><TableCell>Unique code; leave blank to generate one</TableCell></TableRow>
+                <TableRow><TableCell><code>model</code>, <code>serial</code></TableCell><TableCell>No</TableCell><TableCell>Model and serial number</TableCell></TableRow>
+                <TableRow><TableCell><code>riskClass</code></TableCell><TableCell>No</TableCell><TableCell><code>LIFE_SUPPORT</code>, <code>HIGH</code>, <code>MEDIUM</code>, or <code>LOW</code></TableCell></TableRow>
+                <TableRow><TableCell><code>purchaseCost</code>, <code>warrantyEnd</code></TableCell><TableCell>No</TableCell><TableCell>Non-negative number and a date</TableCell></TableRow>
+              </TableBody>
+            </Table>
+            <Alert severity="info">Building, floor, and room names are not matched automatically. Create locations first, then use their IDs in <code>locationId</code>. You can export existing assets to see location IDs. Maximum: 1,000 asset rows per workbook.</Alert>
+            <Typography variant="body2">Example header: <code>name | locationId | assetCode | model | serial | riskClass | purchaseCost | warrantyEnd</code></Typography>
+          </Stack>
+        </AccordionDetails>
+      </Accordion>}
+      {importMessage && <Alert sx={{ mt: 1 }} severity={importMessage.startsWith('Could not') ? 'error' : 'info'}>{importMessage}</Alert>}
+    </Box>
     <TextField label="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, code, model or serial" />
     {assetsQuery.isLoading && <Typography>Loading assets…</Typography>}
     {assetsQuery.error && <Alert severity="error">{assetsQuery.error.message}</Alert>}
