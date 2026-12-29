@@ -80,8 +80,7 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
     locationId: {
       _id: "64b000000000000000000041",
       building: "Main",
-      floor: "2",
-      room: "Ward 4",
+      location: "2nd Floor - Room 205",
     },
   };
   await page.route("http://localhost:4000/v1/**", async (route) => {
@@ -109,9 +108,8 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
             locations: [
               {
                 _id: "64b000000000000000000041",
-                building: "Main",
-                floor: "2",
-                room: "Ward 4",
+                building: "SEC Hospital Building 1",
+                location: "2nd Floor - Room 205",
               },
             ],
           },
@@ -156,7 +154,7 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
   await page.getByLabel("Asset name").fill("Infusion pump");
   await page.getByLabel("Category").fill("Monitoring");
   await page.getByLabel("Location").click();
-  await page.getByRole("option", { name: "Main · 2 · Ward 4" }).click();
+  await page.getByRole("option", { name: "SEC Hospital Building 1 · 2nd Floor - Room 205" }).click();
   await page.getByRole("button", { name: "Register asset" }).click();
   await expect(page.getByText("HMS-PUMP-01")).toBeVisible();
   await page.getByRole("button", { name: "Scan", exact: true }).click();

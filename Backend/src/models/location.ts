@@ -7,8 +7,10 @@ const schema = new mongoose.Schema(
       required: true,
     },
     building: { type: String, required: true, trim: true },
-    floor: { type: String, required: true, trim: true },
-    room: { type: String, required: true, trim: true },
+    location: { type: String, required: true, trim: true, maxlength: 160 },
+    // Kept for older location records and the existing unique index.
+    floor: { type: String, trim: true, default: '' },
+    room: { type: String, trim: true, default: '' },
     archivedAt: { type: Date, default: null },
   },
   { timestamps: true },

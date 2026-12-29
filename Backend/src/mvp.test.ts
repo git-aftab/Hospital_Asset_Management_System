@@ -133,12 +133,18 @@ describe('QR and breakdown MVP', () => {
   it('imports valid asset rows and returns row-level errors for invalid workbook rows', async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Assets');
-    sheet.addRow(['name', 'assetCode', 'locationId', 'category', 'riskClass']);
-    sheet.addRow(['Infusion pump', 'PUMP-01', assetId, 'Monitoring', 'LIFE_SUPPORT']);
-    sheet.addRow(['Missing location', 'PUMP-02', '', 'Monitoring', 'HIGH']);
+    sheet.addRow(['name', 'building', 'location', 'assetCode', 'category', 'riskClass']);
+    sheet.addRow(['Infusion pump', 'Main', 'ICU', 'PUMP-01', 'Monitoring', 'LIFE_SUPPORT']);
+    sheet.addRow(['Missing location', 'Main', '', 'PUMP-02', 'Monitoring', 'HIGH']);
     const file = Buffer.from(await workbook.xlsx.writeBuffer());
     const created: any[] = [];
-    replaceMethod(Location as any, 'exists', async () => true);
+    const locationId = '64b000000000000000000042';
+    let savedLocation: any;
+    replaceMethod(Location as any, 'find', () => ({ select: async () => savedLocation ? [savedLocation] : [] }));
+    replaceMethod(Location as any, 'create', async (data) => {
+      savedLocation = { ...data, _id: locationId };
+      return savedLocation;
+    });
     replaceMethod(Asset as any, 'create', async (data) => { created.push(data); return { _id: assetId }; });
     replaceMethod(AuditLog as any, 'create', async () => [{ _id: 'audit-1' }]);
 
@@ -154,6 +160,8 @@ describe('QR and breakdown MVP', () => {
     expect(response.body.data.totalRows).toBe(2);
     expect(response.body.data.errors).toHaveLength(1);
     expect(created[0]).toEqual(expect.objectContaining({ orgId: organisationA, assetCode: 'PUMP-01', riskClass: 'LIFE_SUPPORT' }));
+    expect(created[0].locationId).toBe(locationId);
+    expect(savedLocation).toEqual(expect.objectContaining({ orgId: organisationA, building: 'Main', location: 'ICU', floor: 'icu', room: '' }));
   });
 
   it('requires a passing safety check before repair completion', async () => {

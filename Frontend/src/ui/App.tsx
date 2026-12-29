@@ -25,7 +25,7 @@ interface HospitalRegistration {
   state: string;
   pinCode: string;
 }
-interface LocationRecord { _id: string; building: string; floor: string; room: string }
+interface LocationRecord { _id: string; building: string; location?: string; floor?: string; room?: string }
 interface AssetRecord {
   _id: string;
   id?: string;
@@ -51,7 +51,8 @@ interface AssetRecord {
 }
 const assetImportFieldOptions = [
   { key: 'name', label: 'Asset / equipment name', required: true },
-  { key: 'locationId', label: 'Hospital location ID', required: true },
+  { key: 'building', label: 'Building', required: true },
+  { key: 'location', label: 'Location', required: true },
   { key: 'assetCode', label: 'Unique asset identification (blank generates one)' },
   { key: 'category', label: 'Equipment category', required: true },
   { key: 'manufacturer', label: 'Manufacturer name' },
@@ -80,6 +81,8 @@ interface WorkOrder {
 }
 
 const getId = (value: string) => value.trim().match(/[a-f\d]{24}$/i)?.[0] ?? '';
+const getLocationLabel = (location: Pick<LocationRecord, 'location' | 'floor' | 'room'>) =>
+  location.location || [location.floor, location.room ? `Room ${location.room}` : ''].filter(Boolean).join(' - ') || 'Location not set';
 const displayRef = (value?: { name?: string; assetCode?: string; _id?: string; id?: string } | string | null) => {
   if (!value) return 'Unassigned';
   return typeof value === 'string' ? value : value.name ?? value.assetCode ?? value._id ?? value.id ?? '—';
@@ -228,7 +231,7 @@ function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: '
                 <Box sx={{ width: 42, height: 42, flexShrink: 0, display: 'grid', placeItems: 'center', borderRadius: 2, bgcolor: '#e9f2f8', color: 'primary.main', fontWeight: 700 }}>EQ</Box>
                 <Box sx={{ flexGrow: 1, minWidth: 0 }}>
                   <Typography fontWeight={650} noWrap>{asset.name}</Typography>
-                  <Typography variant="body2" color="text.secondary" noWrap>{asset.assetCode} · {location ? `${location.building} · ${location.room}` : 'Location not set'}</Typography>
+                  <Typography variant="body2" color="text.secondary" noWrap>{asset.assetCode} · {location ? `${location.building} · ${getLocationLabel(location)}` : 'Location not set'}</Typography>
                 </Box>
                 <Chip size="small" label={asset.status === 'MAINTENANCE' ? 'Maintenance' : asset.status === 'RETIRED' ? 'Retired' : asset.safetyState && asset.safetyState !== 'SAFE' ? 'Safety hold' : 'Active'} color={asset.status === 'MAINTENANCE' ? 'warning' : asset.status === 'RETIRED' ? 'default' : asset.safetyState && asset.safetyState !== 'SAFE' ? 'error' : 'success'} variant="outlined" />
               </Stack>;
@@ -614,7 +617,7 @@ function ScanPanel({ user, initialCode }: { user: User; initialCode: string }) {
         <CardContent>
           <Stack spacing={2}>
             <Alert severity={scan.safety.doNotUse ? 'error' : 'success'}><Typography fontWeight={700}>{scan.safety.doNotUse ? 'DO NOT USE' : 'Safe to use'}</Typography>{scan.safety.message}</Alert>
-            <Box><Typography variant="h5" fontWeight={700}>{scan.asset.name}</Typography><Typography color="text.secondary">Asset code: {scan.asset.assetCode} · Serial: {scan.asset.serial || '—'}</Typography><Typography>Location: {scan.asset.locationId ? `${scan.asset.locationId.building}, floor ${scan.asset.locationId.floor}, room ${scan.asset.locationId.room}` : 'Unassigned'}</Typography></Box>
+            <Box><Typography variant="h5" fontWeight={700}>{scan.asset.name}</Typography><Typography color="text.secondary">Asset code: {scan.asset.assetCode} · Serial: {scan.asset.serial || '—'}</Typography><Typography>Location: {scan.asset.locationId ? `${scan.asset.locationId.building} · ${getLocationLabel(scan.asset.locationId)}` : 'Unassigned'}</Typography></Box>
             <Box>
               <Typography variant="h6">Open work</Typography>
               {scan.openWorkOrders.length ? scan.openWorkOrders.map((item) => <Typography key={item._id}>{item.status}: {item.fault}</Typography>) : <Typography color="text.secondary">No open tickets</Typography>}
@@ -653,7 +656,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
   const [importColumns, setImportColumns] = useState(assetImportFieldOptions.map(({ key }) => key));
   const [locationMessage, setLocationMessage] = useState('');
   const [assetForm, setAssetForm] = useState({ name: '', category: '', model: '', serial: '', assetCode: '', locationId: '', riskClass: 'MEDIUM' });
-  const [locationForm, setLocationForm] = useState({ building: '', floor: '', room: '' });
+  const [locationForm, setLocationForm] = useState({ building: '', location: '' });
   const assetsQuery = useQuery({
     queryKey: ['assets', user.orgId, search],
     queryFn: () => api<{ assets: AssetRecord[] }>(`/assets?page=1&limit=100${search ? `&q=${encodeURIComponent(search)}` : ''}`),
@@ -691,7 +694,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
     setLocationMessage('');
     try {
       await api('/locations', { method: 'POST', body: JSON.stringify(locationForm) });
-      setLocationForm({ building: '', floor: '', room: '' });
+      setLocationForm({ building: '', location: '' });
       setLocationMessage('Location added.');
       await queryClient.invalidateQueries({ queryKey: ['locations', user.orgId] });
     } catch (error) { setLocationMessage(error instanceof Error ? error.message : 'Could not add location'); }
@@ -750,7 +753,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
         <AccordionSummary expandIcon={<span aria-hidden="true">▾</span>}><Typography>Choose columns for your XLSX import</Typography></AccordionSummary>
         <AccordionDetails>
           <Stack spacing={1.5}>
-            <Typography>Select the fields you want in your spreadsheet. <code>name</code>, <code>locationId</code>, <code>category</code>, and <code>riskClass</code> are required; asset codes are generated when the column is blank.</Typography>
+            <Typography>Select the fields you want in your spreadsheet. <code>name</code>, <code>building</code>, <code>location</code>, <code>category</code>, and <code>riskClass</code> are required; asset codes are generated when the column is blank.</Typography>
             <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" columnGap={2}>
               {assetImportFieldOptions.map((field) => <FormControlLabel
                 key={field.key}
@@ -768,7 +771,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
               <Typography variant="caption" color="text.secondary">Selected row 1 headers</Typography>
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{importColumns.join(' | ')}</Typography>
             </Paper>
-            <Alert severity="info">Download the selected template, fill in rows below its header row, and upload it. Keep the headers unchanged. Create locations first and use their IDs in <code>locationId</code>. Warranty status is derived from <code>warrantyEnd</code>; AMC status is derived from <code>amcStart</code> and <code>amcEnd</code>. Do not add manual status columns. Maximum: 1,000 asset rows.</Alert>
+            <Alert severity="info">Download the selected template, fill in rows below its header row, and upload it. Keep the headers unchanged. <code>location</code> can contain any hospital label, such as ICU or 2nd Floor - Room 205. HEMS matches it within the selected building or creates it when it does not exist. Warranty status is derived from <code>warrantyEnd</code>; AMC status is derived from <code>amcStart</code> and <code>amcEnd</code>. Do not add manual status columns. Maximum: 1,000 asset rows.</Alert>
             <Button variant="contained" onClick={() => void downloadImportTemplate()}>Download selected XLSX template</Button>
           </Stack>
         </AccordionDetails>
@@ -779,7 +782,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
     {assetsQuery.isLoading && <Typography>Loading assets…</Typography>}
     {assetsQuery.error && <Alert severity="error">{assetsQuery.error.message}</Alert>}
     {assets.map((asset) => <Card key={asset._id} variant="outlined"><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-      <Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.category || 'Category not set'} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'} · {asset.riskClass}</Typography><Typography variant="body2">{typeof asset.locationId === 'object' && asset.locationId ? `${asset.locationId.building} · floor ${asset.locationId.floor} · room ${asset.locationId.room}` : 'Location not set'} · {asset.status}</Typography><Stack direction="row" gap={.75} flexWrap="wrap" sx={{ mt: 1 }}>{asset.warrantyStatus && <Chip size="small" label={asset.warrantyStatus.replace('_', ' ')} color={asset.warrantyStatus === 'ACTIVE_WARRANTY' ? 'success' : asset.warrantyStatus === 'EXPIRED_WARRANTY' ? 'error' : 'default'} variant="outlined" />}{asset.amcStatus && <Chip size="small" label={asset.amcStatus.replace('_', ' ')} color={asset.amcStatus === 'ACTIVE_AMC' ? 'success' : asset.amcStatus === 'EXPIRED_AMC' ? 'error' : 'default'} variant="outlined" />}</Stack></Box>
+      <Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.category || 'Category not set'} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'} · {asset.riskClass}</Typography><Typography variant="body2">{typeof asset.locationId === 'object' && asset.locationId ? `${asset.locationId.building} · ${getLocationLabel(asset.locationId)}` : 'Location not set'} · {asset.status}</Typography><Stack direction="row" gap={.75} flexWrap="wrap" sx={{ mt: 1 }}>{asset.warrantyStatus && <Chip size="small" label={asset.warrantyStatus.replace('_', ' ')} color={asset.warrantyStatus === 'ACTIVE_WARRANTY' ? 'success' : asset.warrantyStatus === 'EXPIRED_WARRANTY' ? 'error' : 'default'} variant="outlined" />}{asset.amcStatus && <Chip size="small" label={asset.amcStatus.replace('_', ' ')} color={asset.amcStatus === 'ACTIVE_AMC' ? 'success' : asset.amcStatus === 'EXPIRED_AMC' ? 'error' : 'default'} variant="outlined" />}</Stack></Box>
       <Button onClick={() => onScan(asset.id ?? asset._id)}>Scan</Button>
       {user.role === 'ADMIN' && <Button onClick={() => selectAsset(asset)}>Edit</Button>}
     </Stack></CardContent></Card>)}
@@ -792,7 +795,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
         <TextField label="Model" value={assetForm.model} onChange={(e) => setAssetForm({ ...assetForm, model: e.target.value })} />
         <TextField label="Serial number" value={assetForm.serial} onChange={(e) => setAssetForm({ ...assetForm, serial: e.target.value })} />
         <TextField select label="Location" required value={assetForm.locationId} onChange={(e) => setAssetForm({ ...assetForm, locationId: e.target.value })}>
-          {locations.map((location) => <MenuItem key={location._id} value={location._id}>{location.building} · {location.floor} · {location.room}</MenuItem>)}
+          {locations.map((location) => <MenuItem key={location._id} value={location._id}>{location.building} · {getLocationLabel(location)}</MenuItem>)}
         </TextField>
         <TextField select label="Risk class" value={assetForm.riskClass} onChange={(e) => setAssetForm({ ...assetForm, riskClass: e.target.value })}>
           {['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW'].map((risk) => <MenuItem key={risk} value={risk}>{risk.replace('_', ' ')}</MenuItem>)}
@@ -805,8 +808,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
       <Typography variant="h6" fontWeight={700} gutterBottom>Add a location</Typography>
       <Box component="form" onSubmit={saveLocation}><Stack spacing={1.5}>
         <TextField label="Building" required value={locationForm.building} onChange={(e) => setLocationForm({ ...locationForm, building: e.target.value })} />
-        <TextField label="Floor" required value={locationForm.floor} onChange={(e) => setLocationForm({ ...locationForm, floor: e.target.value })} />
-        <TextField label="Room" required value={locationForm.room} onChange={(e) => setLocationForm({ ...locationForm, room: e.target.value })} />
+        <TextField label="Location" required placeholder="2nd Floor - Room 205, ICU, Emergency Department" value={locationForm.location} onChange={(e) => setLocationForm({ ...locationForm, location: e.target.value })} />
         {locationMessage && <Alert severity={locationMessage === 'Location added.' ? 'success' : 'error'}>{locationMessage}</Alert>}
         <Button type="submit" variant="outlined">Add location</Button>
       </Stack></Box>

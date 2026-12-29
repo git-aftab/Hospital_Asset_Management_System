@@ -12,7 +12,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
-import { assetSchema } from '../validators/schemas.js';
+import { ZodError } from 'zod';
+import { assetSchema, locationSchema } from '../validators/schemas.js';
 const response = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const uploadRoot = fileURLToPath(new URL('../../uploads/', import.meta.url));
 export async function createUser(req, res) {
@@ -49,6 +50,8 @@ export async function listUsers(req, res) {
 export async function createLocation(req, res) {
     const location = await Location.create({
         ...req.validated.body,
+        floor: req.validated.body.location.toLocaleLowerCase(),
+        room: '',
         orgId: req.user.orgId,
     });
     await writeAudit({
@@ -62,7 +65,7 @@ export async function createLocation(req, res) {
 }
 export async function listLocations(req, res) {
     const locations = await Location.find({ orgId: req.user.orgId, archivedAt: null })
-        .sort({ building: 1, floor: 1, room: 1 });
+        .sort({ building: 1, location: 1, floor: 1, room: 1 });
     return response(res, { locations });
 }
 export async function createAsset(req, res) {
@@ -91,7 +94,8 @@ export async function createAsset(req, res) {
 }
 const assetImportColumns = [
     'name',
-    'locationId',
+    'building',
+    'location',
     'assetCode',
     'category',
     'manufacturer',
@@ -122,7 +126,7 @@ function parseAssetImportColumns(value) {
         throw new ApiError(400, `Unsupported asset columns: ${unsupported.join(', ')}`, 'INVALID_IMPORT_COLUMNS');
     }
     const result = canonical.filter((column) => column !== undefined);
-    const requiredColumns = ['name', 'locationId', 'category', 'riskClass'];
+    const requiredColumns = ['name', 'building', 'location', 'category', 'riskClass'];
     const missingRequired = requiredColumns.filter((column) => !result.includes(column));
     if (missingRequired.length) {
         throw new ApiError(400, `Required import columns: ${missingRequired.join(', ')}`, 'INVALID_IMPORT_COLUMNS');
@@ -203,16 +207,54 @@ export async function importAssets(req, res) {
         try {
             const raw = {};
             for (const key of selectedColumns) {
+                if (key === 'building' || key === 'location')
+                    continue;
                 const value = textAt(row, key.toLowerCase());
                 if (value !== '')
                     raw[key] = value;
             }
-            const data = assetSchema.shape.body.parse(raw);
-            const location = await Location.exists({ _id: data.locationId, orgId: req.user.orgId, archivedAt: null });
+            const data = assetSchema.shape.body.omit({ locationId: true }).parse(raw);
+            const locationData = locationSchema.shape.body.parse({
+                building: textAt(row, 'building'),
+                location: textAt(row, 'location'),
+            });
+            const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const buildingPattern = new RegExp(`^${escapeRegExp(locationData.building)}$`, 'i');
+            const findBuildingLocations = () => Location.find({ orgId: req.user.orgId, building: buildingPattern })
+                .select('_id building location floor room');
+            const normalizedLocation = locationData.location.trim().toLocaleLowerCase();
+            const locationMatches = (candidate) => {
+                const possibleLabels = [
+                    candidate.location,
+                    [candidate.floor, candidate.room].filter(Boolean).join(' - '),
+                    candidate.room ? `${candidate.floor} - Room ${candidate.room}` : '',
+                    candidate.room ? `${candidate.floor} Floor - Room ${candidate.room}` : '',
+                ];
+                return possibleLabels.some((label) => label?.trim().toLocaleLowerCase() === normalizedLocation);
+            };
+            let location = (await findBuildingLocations()).find(locationMatches) ?? null;
+            if (!location) {
+                try {
+                    location = await Location.create({
+                        ...locationData,
+                        floor: locationData.location.toLocaleLowerCase(),
+                        room: '',
+                        orgId: req.user.orgId,
+                    });
+                }
+                catch (locationError) {
+                    if (locationError.code !== 11000)
+                        throw locationError;
+                    location = (await findBuildingLocations()).find(locationMatches) ?? null;
+                    if (!location)
+                        throw locationError;
+                }
+            }
             if (!location)
-                throw new Error('Location was not found in this organisation');
+                throw new Error('Could not find or create the hospital location');
             const asset = await Asset.create({
                 ...data,
+                locationId: location._id,
                 assetCode: data.assetCode ?? `HMS-${randomUUID()}`,
                 orgId: req.user.orgId,
             });
@@ -220,14 +262,17 @@ export async function importAssets(req, res) {
             created += 1;
         }
         catch (error) {
-            errors.push({ row: rowNumber, message: error instanceof Error ? error.message : 'Invalid row' });
+            const message = error instanceof ZodError
+                ? error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')
+                : error instanceof Error ? error.message : 'Invalid row';
+            errors.push({ row: rowNumber, message });
         }
     }
     return response(res, { created, errors, totalRows: Math.max(0, worksheet.rowCount - 1) }, errors.length && !created ? 400 : 200);
 }
 export async function exportAssets(req, res) {
     const assets = await Asset.find({ orgId: req.user.orgId, archivedAt: null })
-        .populate('locationId', 'building floor room')
+        .populate('locationId', 'building location floor room')
         .sort({ assetCode: 1 })
         .limit(50_000);
     const workbook = new ExcelJS.Workbook();
@@ -235,7 +280,8 @@ export async function exportAssets(req, res) {
     worksheet.columns = [
         { header: 'assetCode', key: 'assetCode', width: 22 },
         { header: 'name', key: 'name', width: 32 },
-        { header: 'locationId', key: 'locationId', width: 28 },
+        { header: 'building', key: 'building', width: 24 },
+        { header: 'location', key: 'location', width: 32 },
         { header: 'category', key: 'category', width: 22 },
         { header: 'manufacturer', key: 'manufacturer', width: 24 },
         { header: 'model', key: 'model', width: 24 },
@@ -254,7 +300,8 @@ export async function exportAssets(req, res) {
         worksheet.addRow({
             assetCode: asset.assetCode,
             name: asset.name,
-            locationId: location?._id?.toString() ?? '',
+            building: location?.building ?? '',
+            location: location?.location ?? [location?.floor, location?.room ? `Room ${location.room}` : ''].filter(Boolean).join(' - '),
             category: asset.category,
             manufacturer: asset.manufacturer,
             model: asset.model,
@@ -292,7 +339,7 @@ export async function listAssets(req, res) {
         }));
     const [assets, total] = await Promise.all([
         Asset.find(filter)
-            .populate('locationId', 'building floor room')
+            .populate('locationId', 'building location floor room')
             .sort({ createdAt: -1 })
             .skip((page - 1) * limit)
             .limit(limit),
@@ -335,7 +382,7 @@ export async function getDashboardSummary(req, res) {
         WorkOrder.countDocuments({ orgId, status: 'REPAIR_COMPLETE' }),
         User.countDocuments({ orgId }),
         Asset.find({ orgId, archivedAt: null })
-            .populate('locationId', 'building floor room')
+            .populate('locationId', 'building location floor room')
             .sort({ createdAt: -1 })
             .limit(6),
         WorkOrder.find(activeOrders)
@@ -362,7 +409,7 @@ export async function getDashboardSummary(req, res) {
 }
 export async function getAssetScan(req, res) {
     const asset = await Asset.findOne({ _id: req.validated.params.id, orgId: req.user.orgId, archivedAt: null })
-        .populate('locationId', 'building floor room');
+        .populate('locationId', 'building location floor room');
     if (!asset)
         throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
     const openWorkOrders = await WorkOrder.find({ orgId: req.user.orgId, assetId: asset._id, status: { $ne: 'CLOSED' } })
@@ -398,7 +445,7 @@ export async function getAsset(req, res) {
         _id: req.validated.params.id,
         orgId: req.user.orgId,
         archivedAt: null,
-    }).populate('locationId', 'building floor room');
+    }).populate('locationId', 'building location floor room');
     if (!asset)
         throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
     return response(res, { asset });

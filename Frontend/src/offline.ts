@@ -18,7 +18,7 @@ export interface ScanResult {
     serial?: string;
     status: string;
     safetyState: string;
-    locationId?: { building: string; floor: string; room: string };
+    locationId?: { building: string; location?: string; floor?: string; room?: string };
   };
   safety: { doNotUse: boolean; message: string };
   openWorkOrders: Array<{ _id: string; fault: string; status: string; slaDueAt?: string }>;

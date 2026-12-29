@@ -61,8 +61,7 @@ export const userSchema = z.object({
 export const locationSchema = z.object({
     body: z.object({
         building: z.string().trim().min(1).max(120),
-        floor: z.string().trim().min(1).max(50),
-        room: z.string().trim().min(1).max(50),
+        location: z.string().trim().min(1).max(160),
     }),
     params: z.object({}),
     query: z.object({}),
