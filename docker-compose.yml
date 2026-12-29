@@ -7,6 +7,7 @@ services:
       PORT: 4000
       MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI in your .env file}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in your .env file}
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in your .env file}
       COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-none}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:8000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
