@@ -70,12 +70,17 @@ export const locationSchema = z.object({
 export const assetSchema = z.object({
     body: z.object({
         name: z.string().trim().min(1).max(160),
+        category: z.string().trim().min(1).max(120),
+        manufacturer: z.string().trim().max(120).optional(),
         model: z.string().max(120).optional(),
-        riskClass: z
-            .enum(['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW'])
-            .default('MEDIUM'),
+        riskClass: z.enum(['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW']),
+        purchaseDate: z.coerce.date().optional(),
         purchaseCost: z.coerce.number().nonnegative().optional(),
+        accessories: z.string().trim().max(2000).optional(),
         warrantyEnd: z.coerce.date().optional(),
+        amcVendor: z.string().trim().max(160).optional(),
+        amcStart: z.coerce.date().optional(),
+        amcEnd: z.coerce.date().optional(),
         serial: z.string().max(120).optional(),
         locationId: id,
         assetCode: z.string().trim().min(1).max(80).optional(),
@@ -87,12 +92,19 @@ export const assetUpdateSchema = z.object({
     body: z
         .object({
         name: z.string().trim().min(1).max(160).optional(),
+        category: z.string().trim().min(1).max(120).optional(),
+        manufacturer: z.string().trim().max(120).optional(),
         model: z.string().max(120).optional(),
         serial: z.string().max(120).optional(),
         locationId: id.optional(),
         riskClass: z.enum(['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW']).optional(),
+        purchaseDate: z.coerce.date().nullable().optional(),
         purchaseCost: z.coerce.number().nonnegative().optional(),
+        accessories: z.string().trim().max(2000).optional(),
         warrantyEnd: z.coerce.date().nullable().optional(),
+        amcVendor: z.string().trim().max(160).optional(),
+        amcStart: z.coerce.date().nullable().optional(),
+        amcEnd: z.coerce.date().nullable().optional(),
         nextMaintenanceAt: z.coerce.date().nullable().optional(),
     })
         .refine((data) => Object.keys(data).length > 0, 'At least one field is required'),
@@ -151,4 +163,9 @@ export const listSchema = z.object({
         page: z.coerce.number().int().min(1).default(1),
         limit: z.coerce.number().int().min(1).max(100).default(25),
     }),
+});
+export const assetImportTemplateSchema = z.object({
+    body: z.object({}),
+    params: z.object({}),
+    query: z.object({ columns: z.string().trim().min(1).max(300) }),
 });

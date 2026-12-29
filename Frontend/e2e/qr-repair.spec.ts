@@ -5,6 +5,7 @@ const assetScan = {
   asset: {
     id: assetId,
     name: "Infusion pump",
+    category: "Monitoring",
     assetCode: "HMS-PUMP-01",
     serial: "SN-001",
     status: "ACTIVE",
@@ -153,6 +154,7 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
   await page.goto("/");
   await page.getByRole("button", { name: "Assets" }).click();
   await page.getByLabel("Asset name").fill("Infusion pump");
+  await page.getByLabel("Category").fill("Monitoring");
   await page.getByLabel("Location").click();
   await page.getByRole("option", { name: "Main · 2 · Ward 4" }).click();
   await page.getByRole("button", { name: "Register asset" }).click();

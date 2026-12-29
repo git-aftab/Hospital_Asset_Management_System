@@ -133,9 +133,9 @@ describe('QR and breakdown MVP', () => {
   it('imports valid asset rows and returns row-level errors for invalid workbook rows', async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Assets');
-    sheet.addRow(['name', 'assetCode', 'locationId', 'riskClass']);
-    sheet.addRow(['Infusion pump', 'PUMP-01', assetId, 'LIFE_SUPPORT']);
-    sheet.addRow(['Missing location', 'PUMP-02', '', 'HIGH']);
+    sheet.addRow(['name', 'assetCode', 'locationId', 'category', 'riskClass']);
+    sheet.addRow(['Infusion pump', 'PUMP-01', assetId, 'Monitoring', 'LIFE_SUPPORT']);
+    sheet.addRow(['Missing location', 'PUMP-02', '', 'Monitoring', 'HIGH']);
     const file = Buffer.from(await workbook.xlsx.writeBuffer());
     const created: any[] = [];
     replaceMethod(Location as any, 'exists', async () => true);

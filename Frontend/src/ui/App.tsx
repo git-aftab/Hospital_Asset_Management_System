@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, AppBar, Box, Button, Card, CardContent,
-  Chip, Container, Divider, FormControlLabel, Link, MenuItem, Paper, Stack, Switch, Table,
-  TableBody, TableCell, TableHead, TableRow, TextField, Toolbar, Typography,
+  Checkbox, Chip, Container, Divider, FormControlLabel, Link, MenuItem, Paper, Stack, Switch,
+  TextField, Toolbar, Typography,
 } from '@mui/material';
 import { api, API_BASE } from '../api';
 import { offlineDb, type ScanResult } from '../offline';
@@ -31,13 +31,41 @@ interface AssetRecord {
   id?: string;
   assetCode: string;
   name: string;
+  category?: string;
+  manufacturer?: string;
   model?: string;
   serial?: string;
+  purchaseDate?: string;
+  purchaseCost?: number;
+  accessories?: string;
+  warrantyEnd?: string;
+  amcVendor?: string;
+  amcStart?: string;
+  amcEnd?: string;
+  warrantyStatus?: 'ACTIVE_WARRANTY' | 'EXPIRED_WARRANTY' | 'NO_WARRANTY';
+  amcStatus?: 'ACTIVE_AMC' | 'EXPIRED_AMC' | 'NO_AMC';
   status: string;
   riskClass: string;
   safetyState?: string;
   locationId?: LocationRecord | string;
 }
+const assetImportFieldOptions = [
+  { key: 'name', label: 'Asset / equipment name', required: true },
+  { key: 'locationId', label: 'Hospital location ID', required: true },
+  { key: 'assetCode', label: 'Unique asset identification (blank generates one)' },
+  { key: 'category', label: 'Equipment category', required: true },
+  { key: 'manufacturer', label: 'Manufacturer name' },
+  { key: 'model', label: 'Model' },
+  { key: 'serial', label: 'Serial number' },
+  { key: 'purchaseDate', label: 'Date of purchase' },
+  { key: 'purchaseCost', label: 'Purchase cost' },
+  { key: 'riskClass', label: 'Risk class: LIFE_SUPPORT, HIGH, MEDIUM, LOW', required: true },
+  { key: 'accessories', label: 'Included accessories' },
+  { key: 'warrantyEnd', label: 'Warranty end date' },
+  { key: 'amcVendor', label: 'AMC service provider' },
+  { key: 'amcStart', label: 'AMC start date' },
+  { key: 'amcEnd', label: 'AMC expiry date' },
+];
 interface WorkOrder {
   _id: string;
   fault: string;
@@ -622,8 +650,9 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
   const [editing, setEditing] = useState<AssetRecord | null>(null);
   const [assetMessage, setAssetMessage] = useState('');
   const [importMessage, setImportMessage] = useState('');
+  const [importColumns, setImportColumns] = useState(assetImportFieldOptions.map(({ key }) => key));
   const [locationMessage, setLocationMessage] = useState('');
-  const [assetForm, setAssetForm] = useState({ name: '', model: '', serial: '', assetCode: '', locationId: '', riskClass: 'MEDIUM' });
+  const [assetForm, setAssetForm] = useState({ name: '', category: '', model: '', serial: '', assetCode: '', locationId: '', riskClass: 'MEDIUM' });
   const [locationForm, setLocationForm] = useState({ building: '', floor: '', room: '' });
   const assetsQuery = useQuery({
     queryKey: ['assets', user.orgId, search],
@@ -637,6 +666,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
     setEditing(asset ?? null);
     setAssetForm({
       name: asset?.name ?? '',
+      category: asset?.category ?? '',
       model: asset?.model ?? '',
       serial: asset?.serial ?? '',
       assetCode: asset?.assetCode ?? '',
@@ -648,7 +678,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
   const saveAsset = async (event: FormEvent) => {
     event.preventDefault();
     setAssetMessage('');
-    const payload = { name: assetForm.name, model: assetForm.model, serial: assetForm.serial, locationId: assetForm.locationId, riskClass: assetForm.riskClass, ...(assetForm.assetCode && !editing ? { assetCode: assetForm.assetCode } : {}) };
+    const payload = { name: assetForm.name, category: assetForm.category, model: assetForm.model, serial: assetForm.serial, locationId: assetForm.locationId, riskClass: assetForm.riskClass, ...(assetForm.assetCode && !editing ? { assetCode: assetForm.assetCode } : {}) };
     try {
       await api(editing ? `/assets/${editing._id}` : '/assets', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
       setAssetMessage(editing ? 'Asset updated.' : 'Asset registered.');
@@ -666,10 +696,30 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
       await queryClient.invalidateQueries({ queryKey: ['locations', user.orgId] });
     } catch (error) { setLocationMessage(error instanceof Error ? error.message : 'Could not add location'); }
   };
+  const downloadImportTemplate = async () => {
+    setImportMessage('');
+    try {
+      const columns = encodeURIComponent(importColumns.join(','));
+      const response = await fetch(`${API_BASE}/assets/import/template?columns=${columns}`, { credentials: 'include' });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error?.message ?? 'Could not download the import template');
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = 'hems-assets-template.xlsx';
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (error) {
+      setImportMessage(`Could not download template: ${error instanceof Error ? error.message : 'Request failed'}`);
+    }
+  };
   const importWorkbook = async (file?: File) => {
     if (!file) return;
     setImportMessage('');
-    const form = new FormData(); form.append('file', file);
+    const form = new FormData();
+    form.append('file', file);
+    form.append('columns', importColumns.join(','));
     try {
       const response = await fetch(`${API_BASE}/assets/import`, { method: 'POST', credentials: 'include', body: form });
       const payload = await response.json();
@@ -693,26 +743,33 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
       <Typography color="text.secondary">Manage equipment records, locations, risk and QR access.</Typography>
       {user.role === 'ADMIN' && <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
         <Button component="label" variant="outlined">Import XLSX<input hidden type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { void importWorkbook(event.target.files?.[0]); event.target.value = ''; }} /></Button>
+        <Button variant="outlined" onClick={() => void downloadImportTemplate()}>Download selected template</Button>
         <Button variant="outlined" onClick={() => void exportWorkbook()}>Export XLSX</Button>
       </Stack>}
       {user.role === 'ADMIN' && <Accordion variant="outlined" sx={{ mt: 1 }}>
-        <AccordionSummary expandIcon={<span aria-hidden="true">▾</span>}><Typography>How to structure the XLSX file</Typography></AccordionSummary>
+        <AccordionSummary expandIcon={<span aria-hidden="true">▾</span>}><Typography>Choose columns for your XLSX import</Typography></AccordionSummary>
         <AccordionDetails>
           <Stack spacing={1.5}>
-            <Typography>Use the first worksheet. Put these exact column headers in row 1; header matching ignores capitalization.</Typography>
-            <Table size="small" aria-label="Asset upload workbook columns">
-              <TableHead><TableRow><TableCell>Header</TableCell><TableCell>Required</TableCell><TableCell>What to enter</TableCell></TableRow></TableHead>
-              <TableBody>
-                <TableRow><TableCell><code>name</code></TableCell><TableCell>Yes</TableCell><TableCell>Asset name</TableCell></TableRow>
-                <TableRow><TableCell><code>locationId</code></TableCell><TableCell>Yes</TableCell><TableCell>MongoDB ID of a location already created in this hospital</TableCell></TableRow>
-                <TableRow><TableCell><code>assetCode</code></TableCell><TableCell>No</TableCell><TableCell>Unique code; leave blank to generate one</TableCell></TableRow>
-                <TableRow><TableCell><code>model</code>, <code>serial</code></TableCell><TableCell>No</TableCell><TableCell>Model and serial number</TableCell></TableRow>
-                <TableRow><TableCell><code>riskClass</code></TableCell><TableCell>No</TableCell><TableCell><code>LIFE_SUPPORT</code>, <code>HIGH</code>, <code>MEDIUM</code>, or <code>LOW</code></TableCell></TableRow>
-                <TableRow><TableCell><code>purchaseCost</code>, <code>warrantyEnd</code></TableCell><TableCell>No</TableCell><TableCell>Non-negative number and a date</TableCell></TableRow>
-              </TableBody>
-            </Table>
-            <Alert severity="info">Building, floor, and room names are not matched automatically. Create locations first, then use their IDs in <code>locationId</code>. You can export existing assets to see location IDs. Maximum: 1,000 asset rows per workbook.</Alert>
-            <Typography variant="body2">Example header: <code>name | locationId | assetCode | model | serial | riskClass | purchaseCost | warrantyEnd</code></Typography>
+            <Typography>Select the fields you want in your spreadsheet. <code>name</code>, <code>locationId</code>, <code>category</code>, and <code>riskClass</code> are required; asset codes are generated when the column is blank.</Typography>
+            <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" columnGap={2}>
+              {assetImportFieldOptions.map((field) => <FormControlLabel
+                key={field.key}
+                control={<Checkbox
+                  checked={importColumns.includes(field.key)}
+                  disabled={field.required}
+                  onChange={(event) => setImportColumns((current) => event.target.checked
+                    ? [...current, field.key]
+                    : current.filter((column) => column !== field.key))}
+                />}
+                label={<Typography variant="body2"><code>{field.key}</code> · {field.label}{field.required ? ' (required)' : ''}</Typography>}
+              />)}
+            </Stack>
+            <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover' }}>
+              <Typography variant="caption" color="text.secondary">Selected row 1 headers</Typography>
+              <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{importColumns.join(' | ')}</Typography>
+            </Paper>
+            <Alert severity="info">Download the selected template, fill in rows below its header row, and upload it. Keep the headers unchanged. Create locations first and use their IDs in <code>locationId</code>. Warranty status is derived from <code>warrantyEnd</code>; AMC status is derived from <code>amcStart</code> and <code>amcEnd</code>. Do not add manual status columns. Maximum: 1,000 asset rows.</Alert>
+            <Button variant="contained" onClick={() => void downloadImportTemplate()}>Download selected XLSX template</Button>
           </Stack>
         </AccordionDetails>
       </Accordion>}
@@ -722,7 +779,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
     {assetsQuery.isLoading && <Typography>Loading assets…</Typography>}
     {assetsQuery.error && <Alert severity="error">{assetsQuery.error.message}</Alert>}
     {assets.map((asset) => <Card key={asset._id} variant="outlined"><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-      <Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'} · {asset.riskClass}</Typography><Typography variant="body2">{typeof asset.locationId === 'object' && asset.locationId ? `${asset.locationId.building} · floor ${asset.locationId.floor} · room ${asset.locationId.room}` : 'Location not set'} · {asset.status}</Typography></Box>
+      <Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.category || 'Category not set'} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'} · {asset.riskClass}</Typography><Typography variant="body2">{typeof asset.locationId === 'object' && asset.locationId ? `${asset.locationId.building} · floor ${asset.locationId.floor} · room ${asset.locationId.room}` : 'Location not set'} · {asset.status}</Typography><Stack direction="row" gap={.75} flexWrap="wrap" sx={{ mt: 1 }}>{asset.warrantyStatus && <Chip size="small" label={asset.warrantyStatus.replace('_', ' ')} color={asset.warrantyStatus === 'ACTIVE_WARRANTY' ? 'success' : asset.warrantyStatus === 'EXPIRED_WARRANTY' ? 'error' : 'default'} variant="outlined" />}{asset.amcStatus && <Chip size="small" label={asset.amcStatus.replace('_', ' ')} color={asset.amcStatus === 'ACTIVE_AMC' ? 'success' : asset.amcStatus === 'EXPIRED_AMC' ? 'error' : 'default'} variant="outlined" />}</Stack></Box>
       <Button onClick={() => onScan(asset.id ?? asset._id)}>Scan</Button>
       {user.role === 'ADMIN' && <Button onClick={() => selectAsset(asset)}>Edit</Button>}
     </Stack></CardContent></Card>)}
@@ -730,6 +787,7 @@ function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => v
       <Typography variant="h6" fontWeight={700} gutterBottom>{editing ? `Edit ${editing.assetCode}` : 'Register an asset'}</Typography>
       <Box component="form" onSubmit={saveAsset}><Stack spacing={1.5}>
         <TextField label="Asset name" required value={assetForm.name} onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })} />
+        <TextField label="Category" required placeholder="X-Ray, Monitor, Ventilator…" value={assetForm.category} onChange={(e) => setAssetForm({ ...assetForm, category: e.target.value })} />
         {!editing && <TextField label="Asset code (optional)" value={assetForm.assetCode} onChange={(e) => setAssetForm({ ...assetForm, assetCode: e.target.value })} />}
         <TextField label="Model" value={assetForm.model} onChange={(e) => setAssetForm({ ...assetForm, model: e.target.value })} />
         <TextField label="Serial number" value={assetForm.serial} onChange={(e) => setAssetForm({ ...assetForm, serial: e.target.value })} />

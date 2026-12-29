@@ -89,6 +89,63 @@ export async function createAsset(req, res) {
     });
     return response(res, { asset }, 201);
 }
+const assetImportColumns = [
+    'name',
+    'locationId',
+    'assetCode',
+    'category',
+    'manufacturer',
+    'model',
+    'serial',
+    'purchaseDate',
+    'purchaseCost',
+    'riskClass',
+    'accessories',
+    'warrantyEnd',
+    'amcVendor',
+    'amcStart',
+    'amcEnd',
+];
+function parseAssetImportColumns(value) {
+    if (typeof value !== 'string' || !value.trim()) {
+        throw new ApiError(400, 'Choose the columns for this asset import', 'IMPORT_COLUMNS_REQUIRED');
+    }
+    const columns = value.split(',').map((column) => column.trim());
+    const normalized = columns.map((column) => column.toLowerCase());
+    if (columns.some((column) => !column) || new Set(normalized).size !== normalized.length) {
+        throw new ApiError(400, 'Import columns must be non-empty and unique', 'INVALID_IMPORT_COLUMNS');
+    }
+    const supported = new Map(assetImportColumns.map((column) => [column.toLowerCase(), column]));
+    const canonical = normalized.map((column) => supported.get(column));
+    if (canonical.some((column) => !column)) {
+        const unsupported = columns.filter((column) => !supported.has(column.toLowerCase()));
+        throw new ApiError(400, `Unsupported asset columns: ${unsupported.join(', ')}`, 'INVALID_IMPORT_COLUMNS');
+    }
+    const result = canonical.filter((column) => column !== undefined);
+    const requiredColumns = ['name', 'locationId', 'category', 'riskClass'];
+    const missingRequired = requiredColumns.filter((column) => !result.includes(column));
+    if (missingRequired.length) {
+        throw new ApiError(400, `Required import columns: ${missingRequired.join(', ')}`, 'INVALID_IMPORT_COLUMNS');
+    }
+    return result;
+}
+export async function downloadAssetImportTemplate(req, res) {
+    const columns = parseAssetImportColumns(req.validated.query.columns);
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet('Assets');
+    worksheet.addRow(columns);
+    worksheet.getRow(1).font = { bold: true };
+    worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+    for (let index = 1; index <= columns.length; index += 1) {
+        worksheet.getColumn(index).width = Math.max(18, columns[index - 1].length + 4);
+    }
+    const content = await workbook.xlsx.writeBuffer();
+    return res
+        .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        .set('Content-Disposition', 'attachment; filename="hems-assets-template.xlsx"')
+        .set('Cache-Control', 'private, no-store')
+        .send(Buffer.from(content));
+}
 export async function importAssets(req, res) {
     const file = req.file;
     if (!file)
@@ -99,10 +156,32 @@ export async function importAssets(req, res) {
     if (!worksheet || worksheet.rowCount < 1)
         throw new ApiError(400, 'The workbook has no asset rows', 'EMPTY_IMPORT');
     const headers = new Map();
-    worksheet.getRow(1).eachCell((cell, column) => headers.set(String(cell.value ?? '').trim().toLowerCase(), column));
-    const requiredHeaders = ['name', 'locationid'];
-    if (requiredHeaders.some((header) => !headers.has(header)))
-        throw new ApiError(400, 'Workbook headers must include name and locationId', 'INVALID_IMPORT_HEADERS');
+    const actualColumns = [];
+    worksheet.getRow(1).eachCell((cell, column) => {
+        const header = String(cell.value ?? '').trim();
+        if (!header)
+            return;
+        const normalizedHeader = header.toLowerCase();
+        if (headers.has(normalizedHeader)) {
+            throw new ApiError(400, `Workbook has a duplicate column: ${header}`, 'INVALID_IMPORT_HEADERS');
+        }
+        headers.set(normalizedHeader, column);
+        actualColumns.push(header);
+    });
+    const selectedColumns = req.body?.columns
+        ? parseAssetImportColumns(req.body.columns)
+        : parseAssetImportColumns(actualColumns.join(','));
+    const actualNormalized = actualColumns.map((column) => column.toLowerCase());
+    const selectedNormalized = selectedColumns.map((column) => column.toLowerCase());
+    const missingColumns = selectedColumns.filter((column) => !actualNormalized.includes(column.toLowerCase()));
+    const unexpectedColumns = actualColumns.filter((column) => !selectedNormalized.includes(column.toLowerCase()));
+    if (missingColumns.length || unexpectedColumns.length) {
+        const details = [
+            missingColumns.length ? `missing: ${missingColumns.join(', ')}` : '',
+            unexpectedColumns.length ? `not selected: ${unexpectedColumns.join(', ')}` : '',
+        ].filter(Boolean).join('; ');
+        throw new ApiError(400, `Workbook columns do not match your selected template (${details})`, 'INVALID_IMPORT_HEADERS');
+    }
     if (worksheet.rowCount > 1001)
         throw new ApiError(400, 'A workbook can contain at most 1,000 assets', 'IMPORT_LIMIT_EXCEEDED');
     const errors = [];
@@ -123,9 +202,7 @@ export async function importAssets(req, res) {
             continue;
         try {
             const raw = {};
-            for (const key of ['name', 'assetCode', 'model', 'serial', 'locationId', 'riskClass', 'purchaseCost', 'warrantyEnd']) {
-                if (!headers.has(key.toLowerCase()))
-                    continue;
+            for (const key of selectedColumns) {
                 const value = textAt(row, key.toLowerCase());
                 if (value !== '')
                     raw[key] = value;
@@ -158,32 +235,38 @@ export async function exportAssets(req, res) {
     worksheet.columns = [
         { header: 'assetCode', key: 'assetCode', width: 22 },
         { header: 'name', key: 'name', width: 32 },
+        { header: 'locationId', key: 'locationId', width: 28 },
+        { header: 'category', key: 'category', width: 22 },
+        { header: 'manufacturer', key: 'manufacturer', width: 24 },
         { header: 'model', key: 'model', width: 24 },
         { header: 'serial', key: 'serial', width: 24 },
-        { header: 'locationId', key: 'locationId', width: 28 },
-        { header: 'building', key: 'building', width: 24 },
-        { header: 'floor', key: 'floor', width: 12 },
-        { header: 'room', key: 'room', width: 16 },
-        { header: 'riskClass', key: 'riskClass', width: 18 },
-        { header: 'status', key: 'status', width: 18 },
+        { header: 'purchaseDate', key: 'purchaseDate', width: 18 },
         { header: 'purchaseCost', key: 'purchaseCost', width: 18 },
+        { header: 'riskClass', key: 'riskClass', width: 18 },
+        { header: 'accessories', key: 'accessories', width: 36 },
         { header: 'warrantyEnd', key: 'warrantyEnd', width: 18 },
+        { header: 'amcVendor', key: 'amcVendor', width: 24 },
+        { header: 'amcStart', key: 'amcStart', width: 18 },
+        { header: 'amcEnd', key: 'amcEnd', width: 18 },
     ];
     for (const asset of assets) {
         const location = asset.locationId;
         worksheet.addRow({
             assetCode: asset.assetCode,
             name: asset.name,
+            locationId: location?._id?.toString() ?? '',
+            category: asset.category,
+            manufacturer: asset.manufacturer,
             model: asset.model,
             serial: asset.serial,
-            locationId: location?._id?.toString() ?? '',
-            building: location?.building ?? '',
-            floor: location?.floor ?? '',
-            room: location?.room ?? '',
-            riskClass: asset.riskClass,
-            status: asset.status,
+            purchaseDate: asset.purchaseDate,
             purchaseCost: asset.purchaseCost,
+            riskClass: asset.riskClass,
+            accessories: asset.accessories,
             warrantyEnd: asset.warrantyEnd,
+            amcVendor: asset.amcVendor,
+            amcStart: asset.amcStart,
+            amcEnd: asset.amcEnd,
         });
     }
     const content = await workbook.xlsx.writeBuffer();
@@ -201,7 +284,7 @@ export async function listAssets(req, res) {
     if (locationId)
         filter.locationId = locationId;
     if (q)
-        filter.$or = ['name', 'assetCode', 'model', 'serial'].map((field) => ({
+        filter.$or = ['name', 'assetCode', 'category', 'manufacturer', 'model', 'serial'].map((field) => ({
             [field]: {
                 $regex: q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
                 $options: 'i',

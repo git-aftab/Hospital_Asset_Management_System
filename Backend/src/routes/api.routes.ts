@@ -18,6 +18,7 @@ import {
   hospitalRegistrationSchema,
   registrationResumeSchema,
   registrationCompleteSchema,
+  assetImportTemplateSchema,
 } from '../validators/schemas.js';
 import {
   loginController,
@@ -47,6 +48,7 @@ import {
   addWorkOrderEvidence,
   downloadWorkOrderEvidence,
   importAssets,
+  downloadAssetImportTemplate,
   exportAssets,
   getDashboardSummary,
 } from '../controllers/resources.controller.js';
@@ -134,6 +136,12 @@ apiRouter.post(
   authorize(ROLES.ADMIN),
   workOrderEvidenceUpload.single('file'),
   asyncHandler(importAssets),
+);
+apiRouter.get(
+  '/assets/import/template',
+  authorize(ROLES.ADMIN),
+  validate(assetImportTemplateSchema),
+  asyncHandler(downloadAssetImportTemplate),
 );
 apiRouter.get('/assets', validate(listSchema), asyncHandler(listAssets));
 apiRouter.get(

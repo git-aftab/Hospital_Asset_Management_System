@@ -1,0 +1,24 @@
+name: HAMS CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permission:
+  contents: read
+  packages: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/actions-setup@v4
+        with:
+          version: 9
+
+      - uses: pnpm/actions-setup@v4
+      
