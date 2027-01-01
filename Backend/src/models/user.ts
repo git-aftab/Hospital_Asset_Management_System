@@ -12,6 +12,7 @@ const schema = new mongoose.Schema(
     email: { type: String, required: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: Object.values(ROLES), required: true },
+    department: { type: String, trim: true, maxlength: 120, default: '' },
   },
   { timestamps: true },
 );

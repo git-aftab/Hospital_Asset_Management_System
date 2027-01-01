@@ -49,6 +49,7 @@ export async function currentUserController(req, res) {
         name: user.name,
         hospitalName: organisation.name,
         role: user.role,
+        department: user.department ?? '',
         orgId: user.orgId.toString(),
       },
     },

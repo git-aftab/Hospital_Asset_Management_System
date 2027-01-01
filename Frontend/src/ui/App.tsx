@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, AppBar, Box, Button, Card, CardContent,
-  Checkbox, Chip, Container, Divider, FormControlLabel, Link, MenuItem, Paper, Stack, Switch,
+  Checkbox, Chip, Container, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Link, MenuItem, Paper, Stack, Switch,
   TextField, Toolbar, Typography,
 } from '@mui/material';
 import { api, API_BASE } from '../api';
@@ -10,7 +10,7 @@ import { offlineDb, type ScanResult } from '../offline';
 import { QrCamera } from './QrCamera';
 
 type Role = 'ADMIN' | 'ENGINEER' | 'NURSE';
-interface User { id: string; orgId: string; name: string; hospitalName: string; role: Role }
+interface User { id: string; orgId: string; name: string; hospitalName: string; role: Role; department?: string }
 interface HospitalRegistration {
   name: string;
   registrationNumber: string;
@@ -25,7 +25,7 @@ interface HospitalRegistration {
   state: string;
   pinCode: string;
 }
-interface LocationRecord { _id: string; building: string; location?: string; floor?: string; room?: string }
+interface LocationRecord { _id: string; building: string; department: string; location?: string; floor?: string; room?: string }
 interface AssetRecord {
   _id: string;
   id?: string;
@@ -52,6 +52,7 @@ interface AssetRecord {
 const assetImportFieldOptions = [
   { key: 'name', label: 'Asset / equipment name', required: true },
   { key: 'building', label: 'Building', required: true },
+  { key: 'department', label: 'Department', required: true },
   { key: 'location', label: 'Location', required: true },
   { key: 'assetCode', label: 'Unique asset identification (blank generates one)' },
   { key: 'category', label: 'Equipment category', required: true },
@@ -93,7 +94,7 @@ export default function App() {
   const [sessionLoading, setSessionLoading] = useState(true);
   const [loginError, setLoginError] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [view, setView] = useState<'dashboard' | 'scan' | 'work' | 'assets' | 'profile' | 'guide'>('scan');
+  const [view, setView] = useState<'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'departmentAssets' | 'profile' | 'guide'>('scan');
   const [scanTarget, setScanTarget] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -147,10 +148,10 @@ export default function App() {
     <AppBar position="sticky" color="primary" elevation={1}>
       <Toolbar sx={{ gap: 1, flexWrap: 'wrap' }}>
       <Typography variant="h6" fontWeight={700} sx={{ flexGrow: 1 }}>{user.hospitalName}</Typography>
-        <Button color="inherit" onClick={() => setView('dashboard')}>Home</Button>
-        <Button color="inherit" onClick={() => setView('scan')}>Scan / Report</Button>
-        <Button color="inherit" onClick={() => setView('assets')}>Assets</Button>
-        <Button color="inherit" onClick={() => setView('work')}>Work orders</Button>
+        {user.role !== 'NURSE' && <Button color="inherit" onClick={() => setView('dashboard')}>Home</Button>}
+        {user.role === 'NURSE' && <><Button color="inherit" onClick={() => setView('scan')}>Scan / Report</Button><Button color="inherit" onClick={() => setView('departmentAssets')}>Department assets</Button></>}
+        {user.role === 'ADMIN' && <><Button color="inherit" onClick={() => setView('assets')}>Asset registration</Button><Button color="inherit" onClick={() => setView('addedAssets')}>Added assets</Button></>}
+        {user.role !== 'NURSE' && <Button color="inherit" onClick={() => setView('work')}>Work orders</Button>}
         <Button color="inherit" onClick={() => setView('profile')}>Profile</Button>
         <Button color="inherit" onClick={logout}>Sign out</Button>
       </Toolbar>
@@ -159,7 +160,9 @@ export default function App() {
       {view === 'dashboard' && user.role === 'ADMIN' ? <AdminDashboard user={user} onNavigate={setView} />
         : view === 'dashboard' && user.role === 'ENGINEER' ? <EngineerDashboard user={user} onNavigate={setView} />
         : view === 'scan' || view === 'dashboard' ? <ScanPanel user={user} initialCode={scanTarget} />
-        : view === 'assets' ? <AssetRegister user={user} onScan={(id) => { setScanTarget(id); setView('scan'); }} />
+        : view === 'assets' && user.role === 'ADMIN' ? <AssetRegister user={user} onViewAdded={() => setView('addedAssets')} />
+          : view === 'addedAssets' && user.role === 'ADMIN' ? <AddedAssets user={user} onRegister={() => setView('assets')} onScan={(id) => { setScanTarget(id); setView('scan'); }} />
+            : view === 'departmentAssets' && user.role === 'NURSE' ? <AddedAssets user={user} onScan={(id) => { setScanTarget(id); setView('scan'); }} />
           : view === 'work' ? <WorkBoard user={user} />
             : view === 'profile' ? <ProfilePage user={user} onGuide={() => setView('guide')} />
               : <UserGuide onBack={() => setView('profile')} />}
@@ -186,7 +189,7 @@ interface DashboardMetricsEngineer {
   waitingVerification: number;
 }
 
-function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'profile' | 'guide') => void }) {
+function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'profile' | 'guide') => void }) {
   const dashboardQuery = useQuery({
     queryKey: ['dashboard', user.orgId, user.role],
     queryFn: () => api<{ metrics: DashboardMetricsAdmin; assets: AssetRecord[]; workOrders: WorkOrder[] }>('/dashboard'),
@@ -260,7 +263,7 @@ function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: '
   </Stack>;
 }
 
-function EngineerDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'profile' | 'guide') => void }) {
+function EngineerDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'profile' | 'guide') => void }) {
   const dashboardQuery = useQuery({
     queryKey: ['dashboard', user.orgId, user.role, user.id],
     queryFn: () => api<{ metrics: DashboardMetricsEngineer; workOrders: WorkOrder[] }>('/dashboard'),
@@ -647,173 +650,96 @@ function ScanPanel({ user, initialCode }: { user: User; initialCode: string }) {
   </Stack>;
 }
 
-function AssetRegister({ user, onScan }: { user: User; onScan: (id: string) => void }) {
+function AssetRegister({ user, onViewAdded }: { user: User; onViewAdded: () => void }) {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState('');
-  const [editing, setEditing] = useState<AssetRecord | null>(null);
   const [assetMessage, setAssetMessage] = useState('');
   const [importMessage, setImportMessage] = useState('');
+  const [pendingImport, setPendingImport] = useState<{ file: File; count: number } | null>(null);
+  const [importedCount, setImportedCount] = useState<number | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
   const [importColumns, setImportColumns] = useState(assetImportFieldOptions.map(({ key }) => key));
-  const [locationMessage, setLocationMessage] = useState('');
-  const [assetForm, setAssetForm] = useState({ name: '', category: '', model: '', serial: '', assetCode: '', locationId: '', riskClass: 'MEDIUM' });
-  const [locationForm, setLocationForm] = useState({ building: '', location: '' });
-  const assetsQuery = useQuery({
-    queryKey: ['assets', user.orgId, search],
-    queryFn: () => api<{ assets: AssetRecord[] }>(`/assets?page=1&limit=100${search ? `&q=${encodeURIComponent(search)}` : ''}`),
-  });
-  const locationsQuery = useQuery({ queryKey: ['locations', user.orgId], queryFn: () => api<{ locations: LocationRecord[] }>('/locations') });
-  const assets = assetsQuery.data?.assets ?? [];
-  const locations = locationsQuery.data?.locations ?? [];
-
-  const selectAsset = (asset?: AssetRecord) => {
-    setEditing(asset ?? null);
-    setAssetForm({
-      name: asset?.name ?? '',
-      category: asset?.category ?? '',
-      model: asset?.model ?? '',
-      serial: asset?.serial ?? '',
-      assetCode: asset?.assetCode ?? '',
-      locationId: typeof asset?.locationId === 'string' ? asset.locationId : asset?.locationId?._id ?? '',
-      riskClass: asset?.riskClass ?? 'MEDIUM',
-    });
-    setAssetMessage('');
-  };
+  const [assetForm, setAssetForm] = useState({ name: '', category: '', model: '', serial: '', assetCode: '', building: '', department: '', location: '', riskClass: 'MEDIUM' });
   const saveAsset = async (event: FormEvent) => {
-    event.preventDefault();
-    setAssetMessage('');
-    const payload = { name: assetForm.name, category: assetForm.category, model: assetForm.model, serial: assetForm.serial, locationId: assetForm.locationId, riskClass: assetForm.riskClass, ...(assetForm.assetCode && !editing ? { assetCode: assetForm.assetCode } : {}) };
+    event.preventDefault(); setAssetMessage('');
     try {
-      await api(editing ? `/assets/${editing._id}` : '/assets', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
-      setAssetMessage(editing ? 'Asset updated.' : 'Asset registered.');
-      selectAsset();
+      await api('/assets', { method: 'POST', body: JSON.stringify(assetForm) });
+      setAssetMessage('Asset registered.');
+      setAssetForm({ name: '', category: '', model: '', serial: '', assetCode: '', building: '', department: '', location: '', riskClass: 'MEDIUM' });
       await queryClient.invalidateQueries({ queryKey: ['assets', user.orgId] });
     } catch (error) { setAssetMessage(error instanceof Error ? error.message : 'Could not save asset'); }
   };
-  const saveLocation = async (event: FormEvent) => {
-    event.preventDefault();
-    setLocationMessage('');
-    try {
-      await api('/locations', { method: 'POST', body: JSON.stringify(locationForm) });
-      setLocationForm({ building: '', location: '' });
-      setLocationMessage('Location added.');
-      await queryClient.invalidateQueries({ queryKey: ['locations', user.orgId] });
-    } catch (error) { setLocationMessage(error instanceof Error ? error.message : 'Could not add location'); }
-  };
-  const downloadImportTemplate = async () => {
-    setImportMessage('');
-    try {
-      const columns = encodeURIComponent(importColumns.join(','));
-      const response = await fetch(`${API_BASE}/assets/import/template?columns=${columns}`, { credentials: 'include' });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.error?.message ?? 'Could not download the import template');
-      }
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(await response.blob());
-      link.download = 'hems-assets-template.xlsx';
-      link.click();
-      URL.revokeObjectURL(link.href);
-    } catch (error) {
-      setImportMessage(`Could not download template: ${error instanceof Error ? error.message : 'Request failed'}`);
-    }
-  };
-  const importWorkbook = async (file?: File) => {
+  const previewImport = async (file?: File) => {
     if (!file) return;
-    setImportMessage('');
-    const form = new FormData();
-    form.append('file', file);
-    form.append('columns', importColumns.join(','));
+    setImportMessage(''); setImportBusy(true);
+    const form = new FormData(); form.append('file', file); form.append('columns', importColumns.join(','));
+    try {
+      const response = await fetch(`${API_BASE}/assets/import/preview`, { method: 'POST', credentials: 'include', body: form });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error?.message ?? 'Could not read workbook');
+      setPendingImport({ file, count: payload.data.count });
+    } catch (error) { setImportMessage(error instanceof Error ? error.message : 'Could not read workbook'); }
+    finally { setImportBusy(false); }
+  };
+  const confirmImport = async () => {
+    if (!pendingImport) return;
+    setImportBusy(true);
+    const form = new FormData(); form.append('file', pendingImport.file); form.append('columns', importColumns.join(','));
     try {
       const response = await fetch(`${API_BASE}/assets/import`, { method: 'POST', credentials: 'include', body: form });
       const payload = await response.json();
       if (!response.ok && !payload.data) throw new Error(payload.error?.message ?? 'Could not import workbook');
-      const rowErrors = payload.data.errors as Array<{ row: number; message: string }>;
-      setImportMessage(`${payload.data.created} asset(s) imported.${rowErrors.length ? ` Row errors: ${rowErrors.map((item) => `${item.row}: ${item.message}`).join(' · ')}` : ''}`);
+      const created = Number(payload.data.created ?? 0);
+      setPendingImport(null); setImportedCount(created);
+      const errors = payload.data.errors as Array<{ row: number; message: string }>;
+      setImportMessage(errors.length ? `${errors.length} row(s) could not be added.` : '');
       await queryClient.invalidateQueries({ queryKey: ['assets', user.orgId] });
     } catch (error) { setImportMessage(error instanceof Error ? error.message : 'Could not import workbook'); }
+    finally { setImportBusy(false); }
   };
-  const exportWorkbook = async () => {
-    const response = await fetch(`${API_BASE}/assets/export.xlsx`, { credentials: 'include' });
-    if (!response.ok) { setImportMessage('Could not export asset workbook.'); return; }
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(await response.blob());
-    link.download = 'hems-assets.xlsx'; link.click(); URL.revokeObjectURL(link.href);
+  const downloadTemplate = async () => {
+    const response = await fetch(`${API_BASE}/assets/import/template?columns=${encodeURIComponent(importColumns.join(','))}`, { credentials: 'include' });
+    if (!response.ok) { setImportMessage('Could not download the selected template.'); return; }
+    const link = document.createElement('a'); link.href = URL.createObjectURL(await response.blob()); link.download = 'hems-assets-template.xlsx'; link.click(); URL.revokeObjectURL(link.href);
   };
-
   return <Stack spacing={2.5}>
-    <Box>
-      <Typography variant="h4" fontWeight={700}>Asset register</Typography>
-      <Typography color="text.secondary">Manage equipment records, locations, risk and QR access.</Typography>
-      {user.role === 'ADMIN' && <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-        <Button component="label" variant="outlined">Import XLSX<input hidden type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { void importWorkbook(event.target.files?.[0]); event.target.value = ''; }} /></Button>
-        <Button variant="outlined" onClick={() => void downloadImportTemplate()}>Download selected template</Button>
-        <Button variant="outlined" onClick={() => void exportWorkbook()}>Export XLSX</Button>
-      </Stack>}
-      {user.role === 'ADMIN' && <Accordion variant="outlined" sx={{ mt: 1 }}>
-        <AccordionSummary expandIcon={<span aria-hidden="true">▾</span>}><Typography>Choose columns for your XLSX import</Typography></AccordionSummary>
-        <AccordionDetails>
-          <Stack spacing={1.5}>
-            <Typography>Select the fields you want in your spreadsheet. <code>name</code>, <code>building</code>, <code>location</code>, <code>category</code>, and <code>riskClass</code> are required; asset codes are generated when the column is blank.</Typography>
-            <Stack direction={{ xs: 'column', sm: 'row' }} flexWrap="wrap" columnGap={2}>
-              {assetImportFieldOptions.map((field) => <FormControlLabel
-                key={field.key}
-                control={<Checkbox
-                  checked={importColumns.includes(field.key)}
-                  disabled={field.required}
-                  onChange={(event) => setImportColumns((current) => event.target.checked
-                    ? [...current, field.key]
-                    : current.filter((column) => column !== field.key))}
-                />}
-                label={<Typography variant="body2"><code>{field.key}</code> · {field.label}{field.required ? ' (required)' : ''}</Typography>}
-              />)}
-            </Stack>
-            <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover' }}>
-              <Typography variant="caption" color="text.secondary">Selected row 1 headers</Typography>
-              <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{importColumns.join(' | ')}</Typography>
-            </Paper>
-            <Alert severity="info">Download the selected template, fill in rows below its header row, and upload it. Keep the headers unchanged. <code>location</code> can contain any hospital label, such as ICU or 2nd Floor - Room 205. HEMS matches it within the selected building or creates it when it does not exist. Warranty status is derived from <code>warrantyEnd</code>; AMC status is derived from <code>amcStart</code> and <code>amcEnd</code>. Do not add manual status columns. Maximum: 1,000 asset rows.</Alert>
-            <Button variant="contained" onClick={() => void downloadImportTemplate()}>Download selected XLSX template</Button>
-          </Stack>
-        </AccordionDetails>
-      </Accordion>}
-      {importMessage && <Alert sx={{ mt: 1 }} severity={importMessage.startsWith('Could not') ? 'error' : 'info'}>{importMessage}</Alert>}
-    </Box>
-    <TextField label="Search assets" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, code, model or serial" />
-    {assetsQuery.isLoading && <Typography>Loading assets…</Typography>}
-    {assetsQuery.error && <Alert severity="error">{assetsQuery.error.message}</Alert>}
-    {assets.map((asset) => <Card key={asset._id} variant="outlined"><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-      <Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.category || 'Category not set'} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'} · {asset.riskClass}</Typography><Typography variant="body2">{typeof asset.locationId === 'object' && asset.locationId ? `${asset.locationId.building} · ${getLocationLabel(asset.locationId)}` : 'Location not set'} · {asset.status}</Typography><Stack direction="row" gap={.75} flexWrap="wrap" sx={{ mt: 1 }}>{asset.warrantyStatus && <Chip size="small" label={asset.warrantyStatus.replace('_', ' ')} color={asset.warrantyStatus === 'ACTIVE_WARRANTY' ? 'success' : asset.warrantyStatus === 'EXPIRED_WARRANTY' ? 'error' : 'default'} variant="outlined" />}{asset.amcStatus && <Chip size="small" label={asset.amcStatus.replace('_', ' ')} color={asset.amcStatus === 'ACTIVE_AMC' ? 'success' : asset.amcStatus === 'EXPIRED_AMC' ? 'error' : 'default'} variant="outlined" />}</Stack></Box>
-      <Button onClick={() => onScan(asset.id ?? asset._id)}>Scan</Button>
-      {user.role === 'ADMIN' && <Button onClick={() => selectAsset(asset)}>Edit</Button>}
-    </Stack></CardContent></Card>)}
-    {user.role === 'ADMIN' && <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
-      <Typography variant="h6" fontWeight={700} gutterBottom>{editing ? `Edit ${editing.assetCode}` : 'Register an asset'}</Typography>
-      <Box component="form" onSubmit={saveAsset}><Stack spacing={1.5}>
-        <TextField label="Asset name" required value={assetForm.name} onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })} />
-        <TextField label="Category" required placeholder="X-Ray, Monitor, Ventilator…" value={assetForm.category} onChange={(e) => setAssetForm({ ...assetForm, category: e.target.value })} />
-        {!editing && <TextField label="Asset code (optional)" value={assetForm.assetCode} onChange={(e) => setAssetForm({ ...assetForm, assetCode: e.target.value })} />}
-        <TextField label="Model" value={assetForm.model} onChange={(e) => setAssetForm({ ...assetForm, model: e.target.value })} />
-        <TextField label="Serial number" value={assetForm.serial} onChange={(e) => setAssetForm({ ...assetForm, serial: e.target.value })} />
-        <TextField select label="Location" required value={assetForm.locationId} onChange={(e) => setAssetForm({ ...assetForm, locationId: e.target.value })}>
-          {locations.map((location) => <MenuItem key={location._id} value={location._id}>{location.building} · {getLocationLabel(location)}</MenuItem>)}
-        </TextField>
-        <TextField select label="Risk class" value={assetForm.riskClass} onChange={(e) => setAssetForm({ ...assetForm, riskClass: e.target.value })}>
-          {['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW'].map((risk) => <MenuItem key={risk} value={risk}>{risk.replace('_', ' ')}</MenuItem>)}
-        </TextField>
-        {assetMessage && <Alert severity={assetMessage.includes('Could not') ? 'error' : 'success'}>{assetMessage}</Alert>}
-        <Stack direction="row" spacing={1}><Button type="submit" variant="contained" disabled={!locations.length}>{editing ? 'Save changes' : 'Register asset'}</Button>{editing && <Button onClick={() => selectAsset()}>Cancel</Button>}</Stack>
-      </Stack></Box>
-    </Paper>}
-    {user.role === 'ADMIN' && <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
-      <Typography variant="h6" fontWeight={700} gutterBottom>Add a location</Typography>
-      <Box component="form" onSubmit={saveLocation}><Stack spacing={1.5}>
-        <TextField label="Building" required value={locationForm.building} onChange={(e) => setLocationForm({ ...locationForm, building: e.target.value })} />
-        <TextField label="Location" required placeholder="2nd Floor - Room 205, ICU, Emergency Department" value={locationForm.location} onChange={(e) => setLocationForm({ ...locationForm, location: e.target.value })} />
-        {locationMessage && <Alert severity={locationMessage === 'Location added.' ? 'success' : 'error'}>{locationMessage}</Alert>}
-        <Button type="submit" variant="outlined">Add location</Button>
-      </Stack></Box>
-    </Paper>}
+    <Box><Typography variant="h4" fontWeight={700}>Asset registration</Typography><Typography color="text.secondary">Register equipment with its building, department and room or floor.</Typography></Box>
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}><Box component="form" onSubmit={saveAsset}><Stack spacing={1.5}>
+      <Typography variant="h6" fontWeight={700}>Asset details and location</Typography>
+      <TextField label="Asset name" required value={assetForm.name} onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })} />
+      <TextField label="Category" required placeholder="X-Ray, Monitor, Ventilator…" value={assetForm.category} onChange={(e) => setAssetForm({ ...assetForm, category: e.target.value })} />
+      <TextField label="Asset code (optional)" value={assetForm.assetCode} onChange={(e) => setAssetForm({ ...assetForm, assetCode: e.target.value })} />
+      <TextField label="Model" value={assetForm.model} onChange={(e) => setAssetForm({ ...assetForm, model: e.target.value })} />
+      <TextField label="Serial number" value={assetForm.serial} onChange={(e) => setAssetForm({ ...assetForm, serial: e.target.value })} />
+      <TextField label="Building" required placeholder="Hospital Block 1" value={assetForm.building} onChange={(e) => setAssetForm({ ...assetForm, building: e.target.value })} />
+      <TextField label="Department" required placeholder="Orthology" value={assetForm.department} onChange={(e) => setAssetForm({ ...assetForm, department: e.target.value })} />
+      <TextField label="Location" required placeholder="Room, Floor" value={assetForm.location} onChange={(e) => setAssetForm({ ...assetForm, location: e.target.value })} />
+      <TextField select label="Risk class" value={assetForm.riskClass} onChange={(e) => setAssetForm({ ...assetForm, riskClass: e.target.value })}>{['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW'].map((risk) => <MenuItem key={risk} value={risk}>{risk.replace('_', ' ')}</MenuItem>)}</TextField>
+      {assetMessage && <Alert severity={assetMessage === 'Asset registered.' ? 'success' : 'error'}>{assetMessage}</Alert>}
+      <Button type="submit" variant="contained">Register asset</Button>
+    </Stack></Box></Paper>
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}><Stack spacing={1.5}>
+      <Typography variant="h6" fontWeight={700}>Import assets from Excel</Typography>
+      <Typography variant="body2">Required columns: name, building, department, location, category and riskClass.</Typography>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+        <Button component="label" variant="outlined" disabled={importBusy}>Choose XLSX file<input hidden type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { void previewImport(event.target.files?.[0]); event.target.value = ''; }} /></Button>
+        <Button variant="outlined" onClick={() => void downloadTemplate()}>Download selected template</Button>
+        <Button variant="outlined" onClick={async () => { const response = await fetch(`${API_BASE}/assets/export.xlsx`, { credentials: 'include' }); if (response.ok) { const link = document.createElement('a'); link.href = URL.createObjectURL(await response.blob()); link.download = 'hems-assets.xlsx'; link.click(); URL.revokeObjectURL(link.href); } }}>Export XLSX</Button>
+      </Stack>
+      <Accordion variant="outlined"><AccordionSummary expandIcon={<span aria-hidden="true">▾</span>}><Typography>Choose import columns</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
+        {assetImportFieldOptions.map((field) => <FormControlLabel key={field.key} control={<Checkbox checked={importColumns.includes(field.key)} disabled={field.required} onChange={(event) => setImportColumns((current) => event.target.checked ? [...current, field.key] : current.filter((column) => column !== field.key))} />} label={`${field.key}${field.required ? ' (required)' : ''}`} />)}
+        <Typography variant="caption">Template headers: {importColumns.join(' | ')}</Typography>
+      </Stack></AccordionDetails></Accordion>
+      {importMessage && <Alert severity="error">{importMessage}</Alert>}
+    </Stack></Paper>
+    <Dialog open={!!pendingImport} onClose={() => !importBusy && setPendingImport(null)}><DialogTitle>Import {pendingImport?.count ?? 0} assets?</DialogTitle><DialogContent>Confirm to add all {pendingImport?.count ?? 0} asset rows from this workbook to the database.</DialogContent><DialogActions><Button aria-label="Cancel import" onClick={() => setPendingImport(null)}>✕</Button><Button variant="contained" disabled={importBusy || !pendingImport?.count} onClick={() => void confirmImport()}>Add all imported assets</Button></DialogActions></Dialog>
+    <Dialog open={importedCount !== null} onClose={() => setImportedCount(null)}><DialogTitle>Added all {importedCount ?? 0} assets</DialogTitle><DialogContent>Your imported assets are now in the asset list.</DialogContent><DialogActions><Button onClick={() => setImportedCount(null)}>Close</Button><Button variant="contained" onClick={() => { setImportedCount(null); onViewAdded(); }}>View</Button></DialogActions></Dialog>
   </Stack>;
+}
+
+function AddedAssets({ user, onRegister, onScan }: { user: User; onRegister?: () => void; onScan: (id: string) => void }) {
+  const [search, setSearch] = useState('');
+  const query = useQuery({ queryKey: ['assets', user.orgId, search], queryFn: () => api<{ assets: AssetRecord[] }>(`/assets?page=1&limit=100${search ? `&q=${encodeURIComponent(search)}` : ''}`) });
+  return <Stack spacing={2}><Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography variant="h4" fontWeight={700}>{user.role === 'NURSE' ? 'Department assets' : 'Added assets'}</Typography>{user.role === 'NURSE' && <Typography color="text.secondary">Assets assigned to {user.department || 'your department'}.</Typography>}</Box>{onRegister && <Button variant="contained" onClick={onRegister}>Register assets</Button>}</Stack><TextField label="Search assets" placeholder="Name, code, model or serial" value={search} onChange={(event) => setSearch(event.target.value)} />{query.error && <Alert severity="error">{query.error.message}</Alert>}{query.isLoading ? <Typography>Loading assets…</Typography> : (query.data?.assets ?? []).map((asset) => <Card key={asset._id} variant="outlined"><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1.5}><Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.category || 'Category not set'} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'}</Typography>{typeof asset.locationId === 'object' && asset.locationId && <Typography variant="body2">{asset.locationId.building} · {asset.locationId.department} · {getLocationLabel(asset.locationId)}</Typography>}</Box><Button onClick={() => onScan(asset.id ?? asset._id)}>Scan</Button></Stack></CardContent></Card>)}</Stack>;
 }
 
 function WorkBoard({ user }: { user: User }) {
@@ -826,7 +752,7 @@ function WorkBoard({ user }: { user: User }) {
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [evidenceMessages, setEvidenceMessages] = useState<Record<string, string>>({});
-  const [staffForm, setStaffForm] = useState({ name: '', email: '', password: '', role: 'ENGINEER' });
+  const [staffForm, setStaffForm] = useState({ name: '', email: '', password: '', role: 'ENGINEER', department: '' });
   const [staffMessage, setStaffMessage] = useState('');
   const ordersQuery = useQuery({ queryKey: ['work-orders', user.orgId], queryFn: () => api<{ workOrders: WorkOrder[] }>('/work-orders?page=1&limit=100') });
   const notificationsQuery = useQuery({ queryKey: ['notifications', user.orgId], queryFn: () => api<{ notifications: Array<{ _id: string; message: string }> }>('/notifications'), enabled: user.role === 'ADMIN' });
@@ -869,7 +795,7 @@ function WorkBoard({ user }: { user: User }) {
     try {
       await api('/users', { method: 'POST', body: JSON.stringify(staffForm) });
       setStaffMessage('User added to this organisation.');
-      setStaffForm({ name: '', email: '', password: '', role: 'ENGINEER' });
+      setStaffForm({ name: '', email: '', password: '', role: 'ENGINEER', department: '' });
       await queryClient.invalidateQueries({ queryKey: ['users', user.orgId] });
     } catch (error) { setStaffMessage(error instanceof Error ? error.message : 'Could not create user'); }
   };
@@ -879,7 +805,7 @@ function WorkBoard({ user }: { user: User }) {
     {ordersQuery.isLoading && <Typography>Loading work orders…</Typography>}
     {ordersQuery.error && <Alert severity="error">{ordersQuery.error.message}</Alert>}
     {notificationsQuery.data?.notifications.map((notification) => <Alert key={notification._id} severity="warning">{notification.message}</Alert>)}
-    {user.role === 'ADMIN' && <Paper variant="outlined" sx={{ p: 2 }}><Typography variant="h6" gutterBottom>Add a user</Typography><Box component="form" onSubmit={createStaff}><Stack spacing={1.5}><TextField label="Name" required value={staffForm.name} onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })} /><TextField label="Email" type="email" required value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} /><TextField label="Temporary password (12+ characters)" type="password" required inputProps={{ minLength: 12 }} value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} /><TextField select label="Role" value={staffForm.role} onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}>{['ADMIN', 'ENGINEER', 'NURSE'].map((role) => <MenuItem key={role} value={role}>{role}</MenuItem>)}</TextField>{staffMessage && <Alert severity={staffMessage.startsWith('Could not') ? 'error' : 'success'}>{staffMessage}</Alert>}<Button type="submit" variant="outlined">Add user</Button></Stack></Box></Paper>}
+    {user.role === 'ADMIN' && <Paper variant="outlined" sx={{ p: 2 }}><Typography variant="h6" gutterBottom>Add a user</Typography><Box component="form" onSubmit={createStaff}><Stack spacing={1.5}><TextField label="Name" required value={staffForm.name} onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })} /><TextField label="Email" type="email" required value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} /><TextField label="Temporary password (12+ characters)" type="password" required inputProps={{ minLength: 12 }} value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} /><TextField select label="Role" value={staffForm.role} onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}>{['ADMIN', 'ENGINEER', 'NURSE'].map((role) => <MenuItem key={role} value={role}>{role}</MenuItem>)}</TextField>{staffForm.role === 'NURSE' && <TextField label="Department" required placeholder="Orthology" value={staffForm.department} onChange={(e) => setStaffForm({ ...staffForm, department: e.target.value })} />}{staffMessage && <Alert severity={staffMessage.startsWith('Could not') ? 'error' : 'success'}>{staffMessage}</Alert>}<Button type="submit" variant="outlined">Add user</Button></Stack></Box></Paper>}
     {!ordersQuery.isLoading && orders.length === 0 && <Paper variant="outlined" sx={{ p: 3 }}>No work orders found.</Paper>}
     {orders.map((order) => {
       const reporterId = typeof order.reportedBy === 'string' ? order.reportedBy : order.reportedBy?._id ?? order.reportedBy?.id;

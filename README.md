@@ -62,13 +62,14 @@ The administrator step can be resumed for 10 minutes. After that, start the regi
 
 ## Import assets from Excel
 
-On **Assets**, an Admin can choose columns, download a matching XLSX template, fill it in, and upload it. Keep the selected header names in the first row. `name`, `building`, `location`, `category`, and `riskClass` are required.
+On **Asset registration**, an Admin can choose columns, download a matching XLSX template, fill it in, and upload it. HEMS shows the row count for confirmation before adding anything. Keep the selected header names in the first row. `name`, `building`, `department`, `location`, `category`, and `riskClass` are required.
 
 | Column | Required | What to enter |
 | --- | --- | --- |
 | `name` | Yes | Asset or equipment name |
 | `building` | Yes | Hospital building name |
-| `location` | Yes | Any location label, such as `2nd Floor - Room 205`, `ICU`, or `Radiology Department` |
+| `department` | Yes | Department name, such as `Orthology` or `Radiology` |
+| `location` | Yes | Room or floor label, such as `Room 205` or `2nd Floor` |
 | `assetCode` | Automatic | Optional unique code; HEMS generates one when blank or omitted |
 | `category` | Yes | Equipment category, such as X-Ray, Monitor, or Ventilator |
 | `manufacturer` | No | Manufacturer name |
@@ -83,7 +84,7 @@ On **Assets**, an Admin can choose columns, download a matching XLSX template, f
 | `amcStart` | No | AMC start date |
 | `amcEnd` | No | AMC expiry date |
 
-HEMS matches locations within the hospital using the building and location text. It creates a location if there is no match, then links the asset to it. Reuse the same spelling for rows that refer to the same place.
+HEMS matches locations within the hospital using building, department, and location text. It creates a location if there is no match, then links the asset to it. Reuse the same spelling for rows that refer to the same place. Nurses receive a department assignment when the administrator creates their account and see assets assigned to that department.
 
 Warranty and AMC status are calculated from their dates. Do not add manual status columns. The workbook can contain up to 1,000 asset rows.
 

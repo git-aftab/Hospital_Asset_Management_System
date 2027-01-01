@@ -48,6 +48,7 @@ import {
   addWorkOrderEvidence,
   downloadWorkOrderEvidence,
   importAssets,
+  previewAssetImport,
   downloadAssetImportTemplate,
   exportAssets,
   getDashboardSummary,
@@ -130,6 +131,12 @@ apiRouter.post(
   authorize(ROLES.ADMIN),
   validate(assetSchema),
   asyncHandler(createAsset),
+);
+apiRouter.post(
+  '/assets/import/preview',
+  authorize(ROLES.ADMIN),
+  workOrderEvidenceUpload.single('file'),
+  asyncHandler(previewAssetImport),
 );
 apiRouter.post(
   '/assets/import',

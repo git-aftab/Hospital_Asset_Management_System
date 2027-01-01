@@ -20,6 +20,7 @@ const response = (res, data, status = 200) =>
 const uploadRoot = fileURLToPath(new URL('../../uploads/', import.meta.url));
 export async function createUser(req, res) {
   const data = req.validated.body;
+  if (data.role === 'NURSE' && !data.department?.trim()) throw new ApiError(400, 'Department is required for nurses', 'DEPARTMENT_REQUIRED');
   const user = await User.create({
     ...data,
     email: data.email.toLowerCase(),
@@ -76,14 +77,13 @@ export async function listLocations(req, res) {
 }
 export async function createAsset(req, res) {
   const data = req.validated.body;
-  const location = await Location.findOne({
-    _id: data.locationId,
-    orgId: req.user.orgId,
-    archivedAt: null,
-  });
-  if (!location) throw new ApiError(404, 'Location not found', 'NOT_FOUND');
+  const locationInput = locationSchema.shape.body.parse({ building: data.building, department: data.department, location: data.location });
+  const findLocation = () => Location.findOne({ orgId: req.user.orgId, archivedAt: null, building: { $regex: `^${locationInput.building.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }, department: { $regex: `^${locationInput.department.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }, location: { $regex: `^${locationInput.location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } });
+  let location = await findLocation();
+  if (!location) location = await Location.create({ ...locationInput, floor: locationInput.location.toLocaleLowerCase(), room: '', orgId: req.user.orgId });
   const asset = await Asset.create({
     ...data,
+    locationId: location._id,
     safetyState: 'SAFE',
     assetCode: data.assetCode ?? `HMS-${randomUUID()}`,
     orgId: req.user.orgId,
@@ -101,6 +101,7 @@ export async function createAsset(req, res) {
 const assetImportColumns = [
   'name',
   'building',
+  'department',
   'location',
   'assetCode',
   'category',
@@ -135,7 +136,7 @@ function parseAssetImportColumns(value: unknown) {
   const result = canonical.filter(
     (column): column is (typeof assetImportColumns)[number] => column !== undefined,
   );
-  const requiredColumns = ['name', 'building', 'location', 'category', 'riskClass'] as const;
+  const requiredColumns = ['name', 'building', 'department', 'location', 'category', 'riskClass'] as const;
   const missingRequired = requiredColumns.filter((column) => !result.includes(column));
   if (missingRequired.length) {
     throw new ApiError(400, `Required import columns: ${missingRequired.join(', ')}`, 'INVALID_IMPORT_COLUMNS');
@@ -211,18 +212,20 @@ export async function importAssets(req, res) {
     try {
       const raw: Record<string, unknown> = {};
       for (const key of selectedColumns) {
-        if (key === 'building' || key === 'location') continue;
+        if (key === 'building' || key === 'department' || key === 'location') continue;
         const value = textAt(row, key.toLowerCase());
         if (value !== '') raw[key] = value;
       }
-      const data = assetSchema.shape.body.omit({ locationId: true }).parse(raw);
+      const data = assetSchema.shape.body.omit({ building: true, department: true, location: true }).parse(raw);
       const locationData = locationSchema.shape.body.parse({
         building: textAt(row, 'building'),
+        department: textAt(row, 'department'),
         location: textAt(row, 'location'),
       });
       const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const buildingPattern = new RegExp(`^${escapeRegExp(locationData.building)}$`, 'i');
-      const findBuildingLocations = () => Location.find({ orgId: req.user.orgId, building: buildingPattern })
+      const departmentPattern = new RegExp(`^${escapeRegExp(locationData.department)}$`, 'i');
+      const findBuildingLocations = () => Location.find({ orgId: req.user.orgId, building: buildingPattern, department: departmentPattern })
         .select('_id building location floor room');
       const normalizedLocation = locationData.location.trim().toLocaleLowerCase();
       const locationMatches = (candidate: { location?: string; floor?: string; room?: string }) => {
@@ -267,9 +270,36 @@ export async function importAssets(req, res) {
   }
   return response(res, { created, errors, totalRows: Math.max(0, worksheet.rowCount - 1) }, errors.length && !created ? 400 : 200);
 }
+export async function previewAssetImport(req, res) {
+  const file = req.file;
+  if (!file) throw new ApiError(400, 'An XLSX workbook is required', 'IMPORT_FILE_REQUIRED');
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(file.buffer as any);
+  const worksheet = workbook.worksheets[0];
+  if (!worksheet || worksheet.rowCount < 1) throw new ApiError(400, 'The workbook has no asset rows', 'EMPTY_IMPORT');
+  const headers = new Set<string>();
+  worksheet.getRow(1).eachCell((cell) => {
+    const header = String(cell.value ?? '').trim().toLowerCase();
+    if (header) headers.add(header);
+  });
+  const required = ['name', 'building', 'department', 'location', 'category', 'riskclass'];
+  const missing = required.filter((header) => !headers.has(header));
+  if (missing.length) throw new ApiError(400, `Workbook is missing required columns: ${missing.join(', ')}`, 'INVALID_IMPORT_HEADERS');
+  let count = 0;
+  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
+    const row = worksheet.getRow(rowNumber);
+    let hasValue = false;
+    row.eachCell((cell) => {
+      if (cell.value !== null && cell.value !== undefined && String(cell.value).trim() !== '') hasValue = true;
+    });
+    if (hasValue) count += 1;
+  }
+  if (count > 1000) throw new ApiError(400, 'A workbook can contain at most 1,000 assets', 'IMPORT_LIMIT_EXCEEDED');
+  return response(res, { count });
+}
 export async function exportAssets(req, res) {
   const assets = await Asset.find({ orgId: req.user.orgId, archivedAt: null })
-    .populate('locationId', 'building location floor room')
+    .populate('locationId', 'building department location floor room')
     .sort({ assetCode: 1 })
     .limit(50_000);
   const workbook = new ExcelJS.Workbook();
@@ -278,6 +308,7 @@ export async function exportAssets(req, res) {
     { header: 'assetCode', key: 'assetCode', width: 22 },
     { header: 'name', key: 'name', width: 32 },
     { header: 'building', key: 'building', width: 24 },
+    { header: 'department', key: 'department', width: 24 },
     { header: 'location', key: 'location', width: 32 },
     { header: 'category', key: 'category', width: 22 },
     { header: 'manufacturer', key: 'manufacturer', width: 24 },
@@ -298,6 +329,7 @@ export async function exportAssets(req, res) {
       assetCode: asset.assetCode,
       name: asset.name,
       building: location?.building ?? '',
+      department: location?.department ?? '',
       location: location?.location ?? [location?.floor, location?.room ? `Room ${location.room}` : ''].filter(Boolean).join(' - '),
       category: asset.category,
       manufacturer: asset.manufacturer,
@@ -323,6 +355,11 @@ export async function exportAssets(req, res) {
 export async function listAssets(req, res) {
   const { q, status, locationId, page, limit } = req.validated.query;
   const filter: Record<string, any> = { orgId: req.user.orgId, archivedAt: null };
+  if (req.user.role === 'NURSE') {
+    if (!req.user.department) throw new ApiError(403, 'Your account has no department assigned', 'DEPARTMENT_REQUIRED');
+    const locations = await Location.find({ orgId: req.user.orgId, department: req.user.department }).select('_id');
+    filter.locationId = { $in: locations.map((location) => location._id) };
+  }
   if (status) filter.status = status;
   if (locationId) filter.locationId = locationId;
   if (q)
@@ -407,8 +444,10 @@ export async function getDashboardSummary(req, res) {
 
 export async function getAssetScan(req, res) {
   const asset = await Asset.findOne({ _id: req.validated.params.id, orgId: req.user.orgId, archivedAt: null })
-    .populate('locationId', 'building location floor room');
+    .populate('locationId', 'building department location floor room');
   if (!asset) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  const populatedLocation = asset.locationId as any;
+  if (req.user.role === 'NURSE' && (!req.user.department || populatedLocation?.department?.toLocaleLowerCase() !== req.user.department.toLocaleLowerCase())) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
   const openWorkOrders = await WorkOrder.find({ orgId: req.user.orgId, assetId: asset._id, status: { $ne: 'CLOSED' } })
     .select('fault urgency status reportedAt slaDueAt assignedTo');
   const safetyOverdue = Boolean(
@@ -495,6 +534,10 @@ export async function createFault(req, res) {
     archivedAt: null,
   });
   if (!asset) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  if (req.user.role === 'NURSE') {
+    const location = await Location.findOne({ _id: asset.locationId, orgId: req.user.orgId, department: { $regex: `^${(req.user.department ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } }).select('_id');
+    if (!location) throw new ApiError(404, 'Asset not found', 'NOT_FOUND');
+  }
   const slaHours = asset.riskClass === 'LIFE_SUPPORT' ? 1 : asset.riskClass === 'HIGH' ? 4 : asset.riskClass === 'MEDIUM' ? 8 : 24;
   const urgencyHours = { LOW: 24, NORMAL: 8, HIGH: 4, URGENT: 1 };
   const slaDueAt = new Date(Date.now() + Math.min(slaHours, urgencyHours[req.validated.body.urgency]) * 60 * 60 * 1000);

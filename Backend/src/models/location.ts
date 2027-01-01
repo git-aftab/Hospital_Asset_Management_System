@@ -7,6 +7,7 @@ const schema = new mongoose.Schema(
       required: true,
     },
     building: { type: String, required: true, trim: true },
+    department: { type: String, required: true, trim: true, maxlength: 120 },
     location: { type: String, required: true, trim: true, maxlength: 160 },
     // Kept for older location records and the existing unique index.
     floor: { type: String, trim: true, default: '' },

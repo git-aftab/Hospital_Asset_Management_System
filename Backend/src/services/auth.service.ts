@@ -35,6 +35,7 @@ export async function login(email, password, orgId) {
       name: user.name,
       email: user.email,
       role: user.role,
+      department: user.department ?? '',
     },
   };
 }

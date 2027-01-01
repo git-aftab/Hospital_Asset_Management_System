@@ -54,6 +54,7 @@ export const userSchema = z.object({
     email: z.string().email().max(254),
     password: z.string().min(12).max(128),
     role: z.enum(['ADMIN', 'ENGINEER', 'NURSE']),
+    department: z.string().trim().max(120).optional(),
   }),
   params: z.object({}),
   query: z.object({}),
@@ -61,6 +62,7 @@ export const userSchema = z.object({
 export const locationSchema = z.object({
   body: z.object({
     building: z.string().trim().min(1).max(120),
+    department: z.string().trim().min(1).max(120),
     location: z.string().trim().min(1).max(160),
   }),
   params: z.object({}),
@@ -81,7 +83,9 @@ export const assetSchema = z.object({
     amcStart: z.coerce.date().optional(),
     amcEnd: z.coerce.date().optional(),
     serial: z.string().max(120).optional(),
-    locationId: id,
+    building: z.string().trim().min(1).max(120),
+    department: z.string().trim().min(1).max(120),
+    location: z.string().trim().min(1).max(160),
     assetCode: z.string().trim().min(1).max(80).optional(),
   }),
   params: z.object({}),
