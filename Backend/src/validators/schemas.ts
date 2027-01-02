@@ -59,6 +59,17 @@ export const userSchema = z.object({
   params: z.object({}),
   query: z.object({}),
 });
+export const userUpdateSchema = z.object({
+  body: z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    email: z.string().trim().email().max(254).optional(),
+    password: z.string().min(12).max(128).optional(),
+    role: z.enum(['ADMIN', 'ENGINEER', 'NURSE']).optional(),
+    department: z.string().trim().max(120).optional(),
+  }).refine((body) => Object.keys(body).length > 0, 'Provide at least one user field to update'),
+  params: z.object({ id }),
+  query: z.object({}),
+});
 export const locationSchema = z.object({
   body: z.object({
     building: z.string().trim().min(1).max(120),

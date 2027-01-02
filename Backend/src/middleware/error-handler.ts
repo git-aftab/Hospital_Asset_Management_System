@@ -19,11 +19,17 @@ export function errorHandler(error, req, res, next) {
       { err: error, method: req.method, path: req.path },
       'Request failed',
     );
+  else
+    logger.warn(
+      { method: req.method, path: req.path, code: error.code, message: error.message, details: error.details },
+      'Request rejected',
+    );
   res.status(status).json({
     success: false,
     error: {
       code: status >= 500 ? 'INTERNAL_ERROR' : (error.code === 'LIMIT_FILE_SIZE' ? 'FILE_TOO_LARGE' : (error.code ?? 'REQUEST_ERROR')),
       message: status >= 500 ? 'An unexpected error occurred' : (error.code === 'LIMIT_FILE_SIZE' ? 'Evidence file must be 10 MB or smaller' : error.message),
+      ...(status < 500 && error.details ? { details: error.details } : {}),
     },
   });
 }

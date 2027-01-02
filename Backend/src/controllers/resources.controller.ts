@@ -42,6 +42,7 @@ export async function createUser(req, res) {
         name: user.name,
         email: user.email,
         role: user.role,
+        department: user.department ?? '',
         orgId: user.orgId,
       },
     },
@@ -50,9 +51,33 @@ export async function createUser(req, res) {
 }
 export async function listUsers(req, res) {
   const users = await User.find({ orgId: req.user.orgId })
-    .select('name email role')
+    .select('name email role department createdAt')
     .sort({ name: 1 });
   return response(res, { users });
+}
+export async function updateUser(req, res) {
+  const data = req.validated.body;
+  const user = await User.findOne({ _id: req.validated.params.id, orgId: req.user.orgId });
+  if (!user) throw new ApiError(404, 'User not found', 'NOT_FOUND');
+  const nextRole = data.role ?? user.role;
+  const nextDepartment = data.department ?? user.department ?? '';
+  if (nextRole === 'NURSE' && !nextDepartment.trim()) throw new ApiError(400, 'Department is required for nurses', 'DEPARTMENT_REQUIRED');
+  if (data.name !== undefined) user.name = data.name;
+  if (data.email !== undefined) user.email = data.email.toLowerCase();
+  if (data.role !== undefined) user.role = data.role;
+  user.department = nextRole === 'NURSE' ? nextDepartment : '';
+  if (data.password) user.passwordHash = await bcrypt.hash(data.password, 12);
+  await user.save();
+  await writeAudit({ orgId: req.user.orgId, actorId: req.user.id, action: 'USER_UPDATED', entityType: 'user', entityId: user._id });
+  return response(res, { user: { id: user.id, name: user.name, email: user.email, role: user.role, department: user.department ?? '' } });
+}
+export async function deleteUser(req, res) {
+  const userId = req.validated.params.id;
+  if (userId === req.user.id) throw new ApiError(400, 'You cannot delete your own account', 'SELF_DELETE_NOT_ALLOWED');
+  const user = await User.findOneAndDelete({ _id: userId, orgId: req.user.orgId });
+  if (!user) throw new ApiError(404, 'User not found', 'NOT_FOUND');
+  await writeAudit({ orgId: req.user.orgId, actorId: req.user.id, action: 'USER_DELETED', entityType: 'user', entityId: user._id });
+  return response(res, { deleted: true, userId });
 }
 export async function createLocation(req, res) {
   const location = await Location.create({
@@ -356,8 +381,14 @@ export async function listAssets(req, res) {
   const { q, status, locationId, page, limit } = req.validated.query;
   const filter: Record<string, any> = { orgId: req.user.orgId, archivedAt: null };
   if (req.user.role === 'NURSE') {
-    if (!req.user.department) throw new ApiError(403, 'Your account has no department assigned', 'DEPARTMENT_REQUIRED');
-    const locations = await Location.find({ orgId: req.user.orgId, department: req.user.department }).select('_id');
+    const department = req.user.department?.trim();
+    if (!department) throw new ApiError(403, 'Your account has no department assigned', 'DEPARTMENT_REQUIRED');
+    const escapedDepartment = department.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const locations = await Location.find({
+      orgId: req.user.orgId,
+      department: { $regex: `^\\s*${escapedDepartment}\\s*$`, $options: 'i' },
+      archivedAt: null,
+    }).select('_id');
     filter.locationId = { $in: locations.map((location) => location._id) };
   }
   if (status) filter.status = status;
@@ -371,7 +402,7 @@ export async function listAssets(req, res) {
     }));
   const [assets, total] = await Promise.all([
     Asset.find(filter)
-      .populate('locationId', 'building location floor room')
+      .populate('locationId', 'building department location floor room')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit),
@@ -541,7 +572,7 @@ export async function createFault(req, res) {
   const slaHours = asset.riskClass === 'LIFE_SUPPORT' ? 1 : asset.riskClass === 'HIGH' ? 4 : asset.riskClass === 'MEDIUM' ? 8 : 24;
   const urgencyHours = { LOW: 24, NORMAL: 8, HIGH: 4, URGENT: 1 };
   const slaDueAt = new Date(Date.now() + Math.min(slaHours, urgencyHours[req.validated.body.urgency]) * 60 * 60 * 1000);
-  const workOrder = await WorkOrder.create({
+  const workOrder = new WorkOrder({
     ...req.validated.body,
     priority: req.validated.body.urgency,
     slaDueAt,
@@ -549,6 +580,8 @@ export async function createFault(req, res) {
     orgId: req.user.orgId,
     reportedBy: req.user.id,
   });
+  if (req.file) workOrder.attachments.push(await persistWorkOrderFile(req.file, req.user.orgId, workOrder.id, req.user.id));
+  await workOrder.save();
   asset.status = 'MAINTENANCE';
   asset.safetyState = 'QUARANTINED';
   await asset.save();
@@ -564,6 +597,18 @@ export async function createFault(req, res) {
 export async function listWorkOrders(req, res) {
   const filter: Record<string, any> = { orgId: req.user.orgId };
   if (req.user.role === 'ENGINEER') filter.assignedTo = req.user.id;
+  if (req.user.role === 'NURSE') {
+    const department = req.user.department?.trim();
+    if (!department) throw new ApiError(403, 'Your account has no department assigned', 'DEPARTMENT_REQUIRED');
+    const escapedDepartment = department.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const locations = await Location.find({
+      orgId: req.user.orgId,
+      department: { $regex: `^\\s*${escapedDepartment}\\s*$`, $options: 'i' },
+      archivedAt: null,
+    }).select('_id');
+    const assets = await Asset.find({ orgId: req.user.orgId, archivedAt: null, locationId: { $in: locations.map((location) => location._id) } }).select('_id');
+    filter.assetId = { $in: assets.map((asset) => asset._id) };
+  }
   if (req.validated.query.status) filter.status = req.validated.query.status;
   const workOrders = await WorkOrder.find(filter)
     .populate('assetId', 'assetCode name')
@@ -580,20 +625,25 @@ export async function addWorkOrderEvidence(req, res) {
   const order = await WorkOrder.findOne({ _id: req.validated.params.id, orgId: req.user.orgId });
   if (!order) throw new ApiError(404, 'Work order not found', 'NOT_FOUND');
   const isAssignedEngineer = req.user.role === 'ENGINEER' && order.assignedTo?.toString() === req.user.id;
-  if (!isAssignedEngineer && req.user.role !== 'ADMIN')
-    throw new ApiError(403, 'Only the assigned engineer or an administrator can upload evidence', 'FORBIDDEN');
+  if (!isAssignedEngineer)
+    throw new ApiError(403, 'Only the assigned engineer can upload service evidence', 'FORBIDDEN');
   if (order.status === 'CLOSED') throw new ApiError(409, 'Evidence cannot be added after closure', 'WORK_ORDER_CLOSED');
+  const evidence = await persistWorkOrderFile(file, req.user.orgId, order.id, req.user.id);
+  order.attachments.push(evidence);
+  await order.save();
+  await writeAudit({ orgId: req.user.orgId, actorId: req.user.id, action: 'WORK_ORDER_EVIDENCE_ADDED', entityType: 'workOrder', entityId: order._id, metadata: { fileName: evidence.fileName, contentType: evidence.contentType } });
+  return response(res, { workOrder: order }, 201);
+}
+
+async function persistWorkOrderFile(file, orgId, orderId, userId) {
   const safeName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'evidence';
   const fileName = `${randomUUID()}-${safeName}`;
-  const directory = path.join(uploadRoot, req.user.orgId.toString(), order.id);
+  const directory = path.join(uploadRoot, orgId.toString(), orderId.toString());
   await mkdir(directory, { recursive: true });
   const absolutePath = path.join(directory, fileName);
   await writeFile(absolutePath, file.buffer, { flag: 'wx' });
   const storagePath = path.relative(uploadRoot, absolutePath).split(path.sep).join('/');
-  order.attachments.push({ fileName: safeName, contentType: file.mimetype, storagePath, uploadedBy: req.user.id });
-  await order.save();
-  await writeAudit({ orgId: req.user.orgId, actorId: req.user.id, action: 'WORK_ORDER_EVIDENCE_ADDED', entityType: 'workOrder', entityId: order._id, metadata: { fileName: safeName, contentType: file.mimetype } });
-  return response(res, { workOrder: order }, 201);
+  return { fileName: safeName, contentType: file.mimetype, storagePath, uploadedBy: userId };
 }
 export async function downloadWorkOrderEvidence(req, res) {
   const order = await WorkOrder.findOne({ _id: req.validated.params.id, orgId: req.user.orgId });

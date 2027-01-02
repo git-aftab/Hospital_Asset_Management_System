@@ -16,7 +16,7 @@ export async function login(email, password, orgId) {
       'INVALID_CREDENTIALS',
     );
   const token = jwt.sign(
-    { orgId: user.orgId.toString(), role: user.role },
+    { orgId: user.orgId.toString(), role: user.role, department: user.department ?? '' },
     env.JWT_SECRET,
     {
       subject: user.id,

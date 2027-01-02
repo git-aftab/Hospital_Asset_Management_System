@@ -20,3 +20,15 @@ export const workOrderEvidenceUpload = multer({
     callback(null, true);
   },
 });
+
+export const nurseFaultPhotoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    if (!new Set(['image/jpeg', 'image/png', 'image/webp']).has(file.mimetype)) {
+      callback(new ApiError(400, 'Fault photos must be JPEG, PNG, or WebP images', 'INVALID_FAULT_PHOTO_TYPE'));
+      return;
+    }
+    callback(null, true);
+  },
+});

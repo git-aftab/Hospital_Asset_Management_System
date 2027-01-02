@@ -16,6 +16,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
       id: payload.sub as string,
       orgId: (payload as jwt.JwtPayload & { orgId: string }).orgId,
       role: (payload as jwt.JwtPayload & { role: string }).role,
+      department: (payload as jwt.JwtPayload & { department?: string }).department ?? '',
     };
   } catch {
     throw new ApiError(401, 'Invalid or expired session', 'UNAUTHENTICATED');

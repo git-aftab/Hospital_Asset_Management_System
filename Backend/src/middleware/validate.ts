@@ -7,10 +7,13 @@ export function validate(schema) {
       params: req.params,
       query: req.query,
     });
-    if (!result.success)
-      return next(
-        new ApiError(400, 'Request validation failed', 'VALIDATION_ERROR'),
-      );
+    if (!result.success) {
+      const issues = result.error.issues.map((issue) => ({
+        field: [issue.path[0], ...issue.path.slice(1)].filter(Boolean).join('.'),
+        message: issue.message,
+      }));
+      return next(new ApiError(400, 'Please correct the highlighted fields and try again', 'VALIDATION_ERROR', issues));
+    }
     req.validated = result.data;
     next();
   };

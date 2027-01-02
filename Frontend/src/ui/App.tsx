@@ -3,9 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, AppBar, Box, Button, Card, CardContent,
   Checkbox, Chip, Container, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Link, MenuItem, Paper, Stack, Switch,
-  TextField, Toolbar, Typography,
+  Tab, Tabs, TextField, Toolbar, Typography,
 } from '@mui/material';
-import { api, API_BASE } from '../api';
+import { api, API_BASE, ApiRequestError } from '../api';
 import { offlineDb, type ScanResult } from '../offline';
 import { QrCamera } from './QrCamera';
 
@@ -94,7 +94,7 @@ export default function App() {
   const [sessionLoading, setSessionLoading] = useState(true);
   const [loginError, setLoginError] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [view, setView] = useState<'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'departmentAssets' | 'profile' | 'guide'>('scan');
+  const [view, setView] = useState<'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'departmentAssets' | 'manageUsers' | 'profile' | 'guide'>('scan');
   const [scanTarget, setScanTarget] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -149,9 +149,10 @@ export default function App() {
       <Toolbar sx={{ gap: 1, flexWrap: 'wrap' }}>
       <Typography variant="h6" fontWeight={700} sx={{ flexGrow: 1 }}>{user.hospitalName}</Typography>
         {user.role !== 'NURSE' && <Button color="inherit" onClick={() => setView('dashboard')}>Home</Button>}
-        {user.role === 'NURSE' && <><Button color="inherit" onClick={() => setView('scan')}>Scan / Report</Button><Button color="inherit" onClick={() => setView('departmentAssets')}>Department assets</Button></>}
+        {user.role === 'NURSE' && <><Button color="inherit" onClick={() => setView('scan')}>Scan / Report</Button><Button color="inherit" onClick={() => setView('departmentAssets')}>Department assets</Button><Button color="inherit" onClick={() => setView('work')}>Work orders</Button></>}
         {user.role === 'ADMIN' && <><Button color="inherit" onClick={() => setView('assets')}>Asset registration</Button><Button color="inherit" onClick={() => setView('addedAssets')}>Added assets</Button></>}
         {user.role !== 'NURSE' && <Button color="inherit" onClick={() => setView('work')}>Work orders</Button>}
+        {user.role === 'ADMIN' && <Button color="inherit" onClick={() => setView('manageUsers')}>Manage Users</Button>}
         <Button color="inherit" onClick={() => setView('profile')}>Profile</Button>
         <Button color="inherit" onClick={logout}>Sign out</Button>
       </Toolbar>
@@ -163,6 +164,7 @@ export default function App() {
         : view === 'assets' && user.role === 'ADMIN' ? <AssetRegister user={user} onViewAdded={() => setView('addedAssets')} />
           : view === 'addedAssets' && user.role === 'ADMIN' ? <AddedAssets user={user} onRegister={() => setView('assets')} onScan={(id) => { setScanTarget(id); setView('scan'); }} />
             : view === 'departmentAssets' && user.role === 'NURSE' ? <AddedAssets user={user} onScan={(id) => { setScanTarget(id); setView('scan'); }} />
+            : view === 'manageUsers' && user.role === 'ADMIN' ? <ManageUsers user={user} />
           : view === 'work' ? <WorkBoard user={user} />
             : view === 'profile' ? <ProfilePage user={user} onGuide={() => setView('guide')} />
               : <UserGuide onBack={() => setView('profile')} />}
@@ -189,7 +191,7 @@ interface DashboardMetricsEngineer {
   waitingVerification: number;
 }
 
-function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'profile' | 'guide') => void }) {
+function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'departmentAssets' | 'manageUsers' | 'profile' | 'guide') => void }) {
   const dashboardQuery = useQuery({
     queryKey: ['dashboard', user.orgId, user.role],
     queryFn: () => api<{ metrics: DashboardMetricsAdmin; assets: AssetRecord[]; workOrders: WorkOrder[] }>('/dashboard'),
@@ -263,7 +265,7 @@ function AdminDashboard({ user, onNavigate }: { user: User; onNavigate: (view: '
   </Stack>;
 }
 
-function EngineerDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'profile' | 'guide') => void }) {
+function EngineerDashboard({ user, onNavigate }: { user: User; onNavigate: (view: 'dashboard' | 'scan' | 'work' | 'assets' | 'addedAssets' | 'departmentAssets' | 'manageUsers' | 'profile' | 'guide') => void }) {
   const dashboardQuery = useQuery({
     queryKey: ['dashboard', user.orgId, user.role, user.id],
     queryFn: () => api<{ metrics: DashboardMetricsEngineer; workOrders: WorkOrder[] }>('/dashboard'),
@@ -491,6 +493,7 @@ function ProfilePage({ user, onGuide }: { user: User; onGuide: () => void }) {
     ['Name', user.name],
     ['Hospital', user.hospitalName],
     ['Role', user.role],
+    ...(user.role === 'NURSE' ? [['Department', user.department || 'Not assigned']] : []),
     ['Organisation ID', user.orgId],
   ];
   return <Stack spacing={2}>
@@ -535,6 +538,7 @@ function ScanPanel({ user, initialCode }: { user: User; initialCode: string }) {
   const [notice, setNotice] = useState('');
   const [fault, setFault] = useState('');
   const [urgency, setUrgency] = useState('NORMAL');
+  const [faultPhoto, setFaultPhoto] = useState<File | null>(null);
   const [faultMessage, setFaultMessage] = useState('');
   const [pendingCount, setPendingCount] = useState(0);
 
@@ -589,9 +593,19 @@ function ScanPanel({ user, initialCode }: { user: User; initialCode: string }) {
     event.preventDefault();
     if (!scan) return;
     setFaultMessage('');
+    if (fault.trim().length < 3) { setFaultMessage('Describe the fault in at least 3 characters.'); return; }
+    if (fault.trim().length > 2000) { setFaultMessage('Fault description must be 2,000 characters or fewer.'); return; }
+    if (faultPhoto && !['image/jpeg', 'image/png', 'image/webp'].includes(faultPhoto.type)) { setFaultMessage('Choose a JPEG, PNG, or WebP photo.'); return; }
+    if (faultPhoto && faultPhoto.size > 10 * 1024 * 1024) { setFaultMessage('Photo must be 10 MB or smaller.'); return; }
     try {
-      await api(`/assets/${scan.asset.id}/faults`, { method: 'POST', body: JSON.stringify({ fault, urgency }) });
+      const form = new FormData();
+      form.append('fault', fault.trim()); form.append('urgency', urgency);
+      if (faultPhoto) form.append('file', faultPhoto);
+      const response = await fetch(`${API_BASE}/assets/${scan.asset.id}/faults`, { method: 'POST', credentials: 'include', body: form });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error?.message ?? 'Could not report fault');
       setFault('');
+      setFaultPhoto(null);
       await lookUp(scan.asset.id);
       setNotice('Fault reported. The asset has been marked do not use and Biomedical Engineering has been notified through its work queue.');
     } catch (submitError) { setFaultMessage(submitError instanceof Error ? submitError.message : 'Could not report fault'); }
@@ -641,6 +655,11 @@ function ScanPanel({ user, initialCode }: { user: User; initialCode: string }) {
             <TextField select label="Urgency" value={urgency} onChange={(e) => setUrgency(e.target.value)}>
               {['LOW', 'NORMAL', 'HIGH', 'URGENT'].map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}
             </TextField>
+            {user.role === 'NURSE' && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+              <Button component="label" variant="outlined">Take photo<input hidden type="file" accept="image/*" capture="environment" onChange={(e) => setFaultPhoto(e.target.files?.[0] ?? null)} /></Button>
+              <Button component="label" variant="outlined">Choose from gallery<input hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFaultPhoto(e.target.files?.[0] ?? null)} /></Button>
+              {faultPhoto && <><Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{faultPhoto.name}</Typography><Button size="small" onClick={() => setFaultPhoto(null)}>Remove photo</Button></>}
+            </Stack>}
             {faultMessage && <Alert severity="error">{faultMessage}</Alert>}
             <Button variant="contained" color="secondary" type="submit" disabled={user.role !== 'NURSE'}>{user.role === 'NURSE' ? 'Submit fault report' : 'Fault reports require a nurse account'}</Button>
           </Stack>
@@ -658,15 +677,37 @@ function AssetRegister({ user, onViewAdded }: { user: User; onViewAdded: () => v
   const [importedCount, setImportedCount] = useState<number | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [importColumns, setImportColumns] = useState(assetImportFieldOptions.map(({ key }) => key));
+  const [assetErrors, setAssetErrors] = useState<Record<string, string>>({});
   const [assetForm, setAssetForm] = useState({ name: '', category: '', model: '', serial: '', assetCode: '', building: '', department: '', location: '', riskClass: 'MEDIUM' });
   const saveAsset = async (event: FormEvent) => {
-    event.preventDefault(); setAssetMessage('');
+    event.preventDefault(); setAssetMessage(''); setAssetErrors({});
+    const limits: Record<string, number> = { name: 160, category: 120, assetCode: 80, model: 120, serial: 120, building: 120, department: 120, location: 160 };
+    const required: Array<keyof typeof assetForm> = ['name', 'category', 'building', 'department', 'location'];
+    const errors: Record<string, string> = {};
+    for (const field of required) if (!assetForm[field].trim()) errors[field] = 'This field is required.';
+    for (const [field, max] of Object.entries(limits)) {
+      const value = assetForm[field as keyof typeof assetForm].trim();
+      if (value.length > max) errors[field] = `Use ${max} characters or fewer (currently ${value.length}).`;
+    }
+    if (Object.keys(errors).length) {
+      setAssetErrors(errors);
+      setAssetMessage('Please fix the highlighted fields. No request was sent.');
+      console.warn('[HEMS form] Asset registration validation failed', errors);
+      return;
+    }
     try {
-      await api('/assets', { method: 'POST', body: JSON.stringify(assetForm) });
+      const payload = { ...assetForm, ...(assetForm.assetCode.trim() ? { assetCode: assetForm.assetCode.trim() } : { assetCode: undefined }) };
+      await api('/assets', { method: 'POST', body: JSON.stringify(payload) });
       setAssetMessage('Asset registered.');
       setAssetForm({ name: '', category: '', model: '', serial: '', assetCode: '', building: '', department: '', location: '', riskClass: 'MEDIUM' });
       await queryClient.invalidateQueries({ queryKey: ['assets', user.orgId] });
-    } catch (error) { setAssetMessage(error instanceof Error ? error.message : 'Could not save asset'); }
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.details.length) {
+        const backendErrors = Object.fromEntries(error.details.map((item) => [item.field.replace(/^body\./, ''), item.message]));
+        setAssetErrors(backendErrors);
+        setAssetMessage(`${error.message}: ${error.details.map((item) => `${item.field.replace(/^body\./, '')}: ${item.message}`).join(' · ')}`);
+      } else setAssetMessage(error instanceof Error ? error.message : 'Could not save asset');
+    }
   };
   const previewImport = async (file?: File) => {
     if (!file) return;
@@ -705,14 +746,14 @@ function AssetRegister({ user, onViewAdded }: { user: User; onViewAdded: () => v
     <Box><Typography variant="h4" fontWeight={700}>Asset registration</Typography><Typography color="text.secondary">Register equipment with its building, department and room or floor.</Typography></Box>
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}><Box component="form" onSubmit={saveAsset}><Stack spacing={1.5}>
       <Typography variant="h6" fontWeight={700}>Asset details and location</Typography>
-      <TextField label="Asset name" required value={assetForm.name} onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })} />
-      <TextField label="Category" required placeholder="X-Ray, Monitor, Ventilator…" value={assetForm.category} onChange={(e) => setAssetForm({ ...assetForm, category: e.target.value })} />
-      <TextField label="Asset code (optional)" value={assetForm.assetCode} onChange={(e) => setAssetForm({ ...assetForm, assetCode: e.target.value })} />
-      <TextField label="Model" value={assetForm.model} onChange={(e) => setAssetForm({ ...assetForm, model: e.target.value })} />
-      <TextField label="Serial number" value={assetForm.serial} onChange={(e) => setAssetForm({ ...assetForm, serial: e.target.value })} />
-      <TextField label="Building" required placeholder="Hospital Block 1" value={assetForm.building} onChange={(e) => setAssetForm({ ...assetForm, building: e.target.value })} />
-      <TextField label="Department" required placeholder="Orthology" value={assetForm.department} onChange={(e) => setAssetForm({ ...assetForm, department: e.target.value })} />
-      <TextField label="Location" required placeholder="Room, Floor" value={assetForm.location} onChange={(e) => setAssetForm({ ...assetForm, location: e.target.value })} />
+      <TextField label="Asset name" required value={assetForm.name} error={!!assetErrors.name} helperText={assetErrors.name} onChange={(e) => { setAssetForm({ ...assetForm, name: e.target.value }); setAssetErrors((current) => ({ ...current, name: '' })); }} />
+      <TextField label="Category" required placeholder="X-Ray, Monitor, Ventilator…" value={assetForm.category} error={!!assetErrors.category} helperText={assetErrors.category} onChange={(e) => { setAssetForm({ ...assetForm, category: e.target.value }); setAssetErrors((current) => ({ ...current, category: '' })); }} />
+      <TextField label="Asset code (optional)" value={assetForm.assetCode} error={!!assetErrors.assetCode} helperText={assetErrors.assetCode} onChange={(e) => setAssetForm({ ...assetForm, assetCode: e.target.value })} />
+      <TextField label="Model" value={assetForm.model} error={!!assetErrors.model} helperText={assetErrors.model} onChange={(e) => setAssetForm({ ...assetForm, model: e.target.value })} />
+      <TextField label="Serial number" value={assetForm.serial} error={!!assetErrors.serial} helperText={assetErrors.serial} onChange={(e) => setAssetForm({ ...assetForm, serial: e.target.value })} />
+      <TextField label="Building" required placeholder="Hospital Block 1" value={assetForm.building} error={!!assetErrors.building} helperText={assetErrors.building} onChange={(e) => setAssetForm({ ...assetForm, building: e.target.value })} />
+      <TextField label="Department" required placeholder="Orthology" value={assetForm.department} error={!!assetErrors.department} helperText={assetErrors.department} onChange={(e) => setAssetForm({ ...assetForm, department: e.target.value })} />
+      <TextField label="Location" required placeholder="Room, Floor" value={assetForm.location} error={!!assetErrors.location} helperText={assetErrors.location} onChange={(e) => setAssetForm({ ...assetForm, location: e.target.value })} />
       <TextField select label="Risk class" value={assetForm.riskClass} onChange={(e) => setAssetForm({ ...assetForm, riskClass: e.target.value })}>{['LIFE_SUPPORT', 'HIGH', 'MEDIUM', 'LOW'].map((risk) => <MenuItem key={risk} value={risk}>{risk.replace('_', ' ')}</MenuItem>)}</TextField>
       {assetMessage && <Alert severity={assetMessage === 'Asset registered.' ? 'success' : 'error'}>{assetMessage}</Alert>}
       <Button type="submit" variant="contained">Register asset</Button>
@@ -739,7 +780,58 @@ function AssetRegister({ user, onViewAdded }: { user: User; onViewAdded: () => v
 function AddedAssets({ user, onRegister, onScan }: { user: User; onRegister?: () => void; onScan: (id: string) => void }) {
   const [search, setSearch] = useState('');
   const query = useQuery({ queryKey: ['assets', user.orgId, search], queryFn: () => api<{ assets: AssetRecord[] }>(`/assets?page=1&limit=100${search ? `&q=${encodeURIComponent(search)}` : ''}`) });
-  return <Stack spacing={2}><Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography variant="h4" fontWeight={700}>{user.role === 'NURSE' ? 'Department assets' : 'Added assets'}</Typography>{user.role === 'NURSE' && <Typography color="text.secondary">Assets assigned to {user.department || 'your department'}.</Typography>}</Box>{onRegister && <Button variant="contained" onClick={onRegister}>Register assets</Button>}</Stack><TextField label="Search assets" placeholder="Name, code, model or serial" value={search} onChange={(event) => setSearch(event.target.value)} />{query.error && <Alert severity="error">{query.error.message}</Alert>}{query.isLoading ? <Typography>Loading assets…</Typography> : (query.data?.assets ?? []).map((asset) => <Card key={asset._id} variant="outlined"><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1.5}><Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.category || 'Category not set'} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'}</Typography>{typeof asset.locationId === 'object' && asset.locationId && <Typography variant="body2">{asset.locationId.building} · {asset.locationId.department} · {getLocationLabel(asset.locationId)}</Typography>}</Box><Button onClick={() => onScan(asset.id ?? asset._id)}>Scan</Button></Stack></CardContent></Card>)}</Stack>;
+  const listedAssets = query.data?.assets ?? [];
+  return <Stack spacing={2}><Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography variant="h4" fontWeight={700}>{user.role === 'NURSE' ? 'Department assets' : 'Added assets'}</Typography>{user.role === 'NURSE' && <Typography color="text.secondary">Assets assigned to {user.department || 'your department'}.</Typography>}</Box>{onRegister && <Button variant="contained" onClick={onRegister}>Register assets</Button>}</Stack><TextField label="Search assets" placeholder="Name, code, model or serial" value={search} onChange={(event) => setSearch(event.target.value)} />{query.error && <Alert severity="error">{query.error.message}</Alert>}{query.isLoading ? <Typography>Loading assets…</Typography> : listedAssets.length ? listedAssets.map((asset) => <Card key={asset._id} variant="outlined"><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={1.5}><Box sx={{ flexGrow: 1 }}><Typography variant="h6" fontWeight={700}>{asset.name}</Typography><Typography color="text.secondary">{asset.assetCode} · {asset.category || 'Category not set'} · {asset.model || 'Model not set'} · {asset.serial || 'Serial not set'}</Typography>{typeof asset.locationId === 'object' && asset.locationId && <Typography variant="body2">{asset.locationId.building} · {asset.locationId.department} · {getLocationLabel(asset.locationId)}</Typography>}</Box><Button onClick={() => onScan(asset.id ?? asset._id)}>Scan</Button></Stack></CardContent></Card>) : <Alert severity="info">No assets found for {user.role === 'NURSE' ? `the ${user.department || 'unassigned'} department` : 'this search'}. For nurse access, the asset department and nurse department must match.</Alert>}</Stack>;
+}
+
+interface ManagedUser { _id: string; name: string; email: string; role: Role; department?: string }
+
+function ManageUsers({ user }: { user: User }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState<ManagedUser | null>(null);
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'ENGINEER' as Role, department: '' });
+  const [message, setMessage] = useState('');
+  const usersQuery = useQuery({ queryKey: ['users', user.orgId], queryFn: () => api<{ users: ManagedUser[] }>('/users') });
+  const clearForm = () => { setEditing(null); setForm({ name: '', email: '', password: '', role: 'ENGINEER', department: '' }); setMessage(''); };
+  const editUser = (candidate: ManagedUser) => {
+    setEditing(candidate);
+    setForm({ name: candidate.name, email: candidate.email, password: '', role: candidate.role, department: candidate.department ?? '' });
+    setMessage('');
+  };
+  const saveUser = async (event: FormEvent) => {
+    event.preventDefault(); setMessage('');
+    if (form.role === 'NURSE' && !form.department.trim()) { setMessage('Department is required for nurses.'); return; }
+    try {
+      const payload = { name: form.name.trim(), email: form.email.trim(), role: form.role, department: form.role === 'NURSE' ? form.department.trim() : '', ...(form.password ? { password: form.password } : {}) };
+      await api(editing ? `/users/${editing._id}` : '/users', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
+      setMessage(editing ? 'User updated.' : 'User added to this organisation.');
+      setEditing(null); setForm({ name: '', email: '', password: '', role: 'ENGINEER', department: '' });
+      await queryClient.invalidateQueries({ queryKey: ['users', user.orgId] });
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not save user'); }
+  };
+  const removeUser = async (candidate: ManagedUser) => {
+    if (!window.confirm(`Delete ${candidate.name} (${candidate.email})?`)) return;
+    setMessage('');
+    try {
+      await api(`/users/${candidate._id}`, { method: 'DELETE' });
+      if (editing?._id === candidate._id) clearForm();
+      setMessage(`${candidate.name} was deleted.`);
+      await queryClient.invalidateQueries({ queryKey: ['users', user.orgId] });
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not delete user'); }
+  };
+  return <Stack spacing={2.5}>
+    <Box><Typography variant="h4" fontWeight={700}>Manage Users</Typography><Typography color="text.secondary">Add staff, update their account details and department, or remove accounts.</Typography></Box>
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}><Typography variant="h6" gutterBottom>{editing ? `Update ${editing.name}` : 'Add a user'}</Typography><Box component="form" onSubmit={saveUser}><Stack spacing={1.5}>
+      <TextField label="Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+      <TextField label="Email" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+      <TextField label={editing ? 'New password (optional, 12+ characters)' : 'Temporary password (12+ characters)'} type="password" required={!editing} inputProps={{ minLength: 12 }} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+      <TextField select label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>{['ADMIN', 'ENGINEER', 'NURSE'].map((role) => <MenuItem key={role} value={role}>{role}</MenuItem>)}</TextField>
+      {form.role === 'NURSE' && <TextField label="Department" required placeholder="Orthology" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />}
+      {message && <Alert severity={message.includes('Could not') || message.includes('required') ? 'error' : 'success'}>{message}</Alert>}
+      <Stack direction="row" spacing={1}><Button type="submit" variant="contained">{editing ? 'Save user' : 'Add user'}</Button>{editing && <Button onClick={clearForm}>Cancel edit</Button>}</Stack>
+    </Stack></Box></Paper>
+    <Box><Typography variant="h6" fontWeight={700} gutterBottom>Organisation users</Typography>{usersQuery.isLoading && <Typography>Loading users…</Typography>}{usersQuery.error && <Alert severity="error">{usersQuery.error.message}</Alert>}<Stack spacing={1}>{(usersQuery.data?.users ?? []).map((candidate) => <Card key={candidate._id} variant="outlined"><CardContent><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}><Box sx={{ flexGrow: 1 }}><Typography fontWeight={700}>{candidate.name}</Typography><Typography variant="body2" color="text.secondary">{candidate.email} · {candidate.role}{candidate.department ? ` · ${candidate.department}` : ''}</Typography></Box><Button onClick={() => editUser(candidate)}>Edit</Button><Button color="error" disabled={candidate._id === user.id} onClick={() => void removeUser(candidate)}>Delete</Button></Stack></CardContent></Card>)}</Stack></Box>
+  </Stack>;
 }
 
 function WorkBoard({ user }: { user: User }) {
@@ -752,8 +844,7 @@ function WorkBoard({ user }: { user: User }) {
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [evidenceMessages, setEvidenceMessages] = useState<Record<string, string>>({});
-  const [staffForm, setStaffForm] = useState({ name: '', email: '', password: '', role: 'ENGINEER', department: '' });
-  const [staffMessage, setStaffMessage] = useState('');
+  const [workTab, setWorkTab] = useState<'ongoing' | 'history'>('ongoing');
   const ordersQuery = useQuery({ queryKey: ['work-orders', user.orgId], queryFn: () => api<{ workOrders: WorkOrder[] }>('/work-orders?page=1&limit=100') });
   const notificationsQuery = useQuery({ queryKey: ['notifications', user.orgId], queryFn: () => api<{ notifications: Array<{ _id: string; message: string }> }>('/notifications'), enabled: user.role === 'ADMIN' });
   const usersQuery = useQuery({ queryKey: ['users', user.orgId], queryFn: () => api<{ users: Array<{ _id: string; name: string; email: string; role: Role }> }>('/users'), enabled: user.role === 'ADMIN' });
@@ -790,24 +881,16 @@ function WorkBoard({ user }: { user: User }) {
     link.click();
     URL.revokeObjectURL(link.href);
   };
-  const createStaff = async (event: FormEvent) => {
-    event.preventDefault(); setStaffMessage('');
-    try {
-      await api('/users', { method: 'POST', body: JSON.stringify(staffForm) });
-      setStaffMessage('User added to this organisation.');
-      setStaffForm({ name: '', email: '', password: '', role: 'ENGINEER', department: '' });
-      await queryClient.invalidateQueries({ queryKey: ['users', user.orgId] });
-    } catch (error) { setStaffMessage(error instanceof Error ? error.message : 'Could not create user'); }
-  };
+  const visibleOrders = orders.filter((order) => workTab === 'history' ? order.status === 'CLOSED' : order.status !== 'CLOSED');
 
   return <Stack spacing={2}>
     <Box><Typography variant="h4" fontWeight={700}>Work orders</Typography><Typography color="text.secondary">Breakdown queue, response SLA, repair and ward verification.</Typography></Box>
     {ordersQuery.isLoading && <Typography>Loading work orders…</Typography>}
     {ordersQuery.error && <Alert severity="error">{ordersQuery.error.message}</Alert>}
     {notificationsQuery.data?.notifications.map((notification) => <Alert key={notification._id} severity="warning">{notification.message}</Alert>)}
-    {user.role === 'ADMIN' && <Paper variant="outlined" sx={{ p: 2 }}><Typography variant="h6" gutterBottom>Add a user</Typography><Box component="form" onSubmit={createStaff}><Stack spacing={1.5}><TextField label="Name" required value={staffForm.name} onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })} /><TextField label="Email" type="email" required value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} /><TextField label="Temporary password (12+ characters)" type="password" required inputProps={{ minLength: 12 }} value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} /><TextField select label="Role" value={staffForm.role} onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}>{['ADMIN', 'ENGINEER', 'NURSE'].map((role) => <MenuItem key={role} value={role}>{role}</MenuItem>)}</TextField>{staffForm.role === 'NURSE' && <TextField label="Department" required placeholder="Orthology" value={staffForm.department} onChange={(e) => setStaffForm({ ...staffForm, department: e.target.value })} />}{staffMessage && <Alert severity={staffMessage.startsWith('Could not') ? 'error' : 'success'}>{staffMessage}</Alert>}<Button type="submit" variant="outlined">Add user</Button></Stack></Box></Paper>}
-    {!ordersQuery.isLoading && orders.length === 0 && <Paper variant="outlined" sx={{ p: 3 }}>No work orders found.</Paper>}
-    {orders.map((order) => {
+    <Tabs value={workTab} onChange={(_, value: 'ongoing' | 'history') => setWorkTab(value)}><Tab label="Ongoing work" value="ongoing" /><Tab label="History" value="history" /></Tabs>
+    {!ordersQuery.isLoading && visibleOrders.length === 0 && <Paper variant="outlined" sx={{ p: 3 }}>{workTab === 'history' ? 'No completed work orders yet.' : 'No ongoing work orders.'}</Paper>}
+    {visibleOrders.map((order) => {
       const reporterId = typeof order.reportedBy === 'string' ? order.reportedBy : order.reportedBy?._id ?? order.reportedBy?.id;
       const engineerId = typeof order.assignedTo === 'string' ? order.assignedTo : order.assignedTo?._id ?? order.assignedTo?.id;
       const late = order.status !== 'CLOSED' && new Date(order.slaDueAt).getTime() < Date.now();
@@ -816,8 +899,8 @@ function WorkBoard({ user }: { user: User }) {
         <Typography>{order.fault}</Typography>
         <Typography variant="body2" color="text.secondary">Reported by {displayRef(order.reportedBy)} · Assigned to {displayRef(order.assignedTo)} · SLA due {new Date(order.slaDueAt).toLocaleString()}</Typography>
         {order.attachments?.map((file) => <Button key={file.id ?? file._id} size="small" onClick={() => void downloadEvidence(order._id, file.id ?? file._id!, file.fileName)}>{file.fileName}</Button>)}
-        {(user.role === 'ADMIN' || (user.role === 'ENGINEER' && engineerId === user.id)) && order.status !== 'CLOSED' && <Stack direction="row" spacing={1} alignItems="center"><Button component="label" variant="outlined" size="small">Add photo or service report<input hidden type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => { void uploadEvidence(order._id, event.target.files?.[0]); event.target.value = ''; }} /></Button>{evidenceMessages[order._id] && <Typography variant="caption">{evidenceMessages[order._id]}</Typography>}</Stack>}
-        {user.role === 'ADMIN' && order.status === 'OPEN' && <Stack direction="row" spacing={1}><TextField select size="small" label="Engineer" value={assignees[order._id] ?? ''} onChange={(e) => setAssignees((current) => ({ ...current, [order._id]: e.target.value }))}>{(usersQuery.data?.users ?? []).filter((candidate) => candidate.role === 'ENGINEER').map((engineer) => <MenuItem key={engineer._id} value={engineer._id}>{engineer.name} · {engineer.email}</MenuItem>)}</TextField><Button variant="contained" disabled={!assignees[order._id]} onClick={() => void doTransition(order._id, { action: 'assign', assignedTo: assignees[order._id] })}>Assign</Button></Stack>}
+        {user.role === 'ENGINEER' && engineerId === user.id && order.status !== 'CLOSED' && <Stack direction="row" spacing={1} alignItems="center"><Button component="label" variant="outlined" size="small">Add service report<input hidden type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => { void uploadEvidence(order._id, event.target.files?.[0]); event.target.value = ''; }} /></Button>{evidenceMessages[order._id] && <Typography variant="caption">{evidenceMessages[order._id]}</Typography>}</Stack>}
+        {user.role === 'ADMIN' && order.status === 'OPEN' && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ maxWidth: 560 }}><TextField select size="medium" label="Select engineer" value={assignees[order._id] ?? ''} onChange={(e) => setAssignees((current) => ({ ...current, [order._id]: e.target.value }))} sx={{ minWidth: { xs: '100%', sm: 340 }, flex: 1 }}>{(usersQuery.data?.users ?? []).filter((candidate) => candidate.role === 'ENGINEER').map((engineer) => <MenuItem key={engineer._id} value={engineer._id}>{engineer.name} · {engineer.email}</MenuItem>)}</TextField><Button variant="contained" size="large" sx={{ minWidth: 132, minHeight: 56, fontWeight: 700 }} disabled={!assignees[order._id]} onClick={() => void doTransition(order._id, { action: 'assign', assignedTo: assignees[order._id] })}>Assign engineer</Button></Stack>}
         {user.role === 'ENGINEER' && engineerId === user.id && order.status === 'ASSIGNED' && <Button variant="contained" onClick={() => void doTransition(order._id, { action: 'acknowledge' })}>Acknowledge ticket</Button>}
         {user.role === 'ENGINEER' && engineerId === user.id && ['ASSIGNED', 'ACKNOWLEDGED'].includes(order.status) && <Button variant="outlined" onClick={() => void doTransition(order._id, { action: 'start' })}>Start repair</Button>}
         {user.role === 'ENGINEER' && engineerId === user.id && order.status === 'IN_PROGRESS' && <Stack spacing={1}><TextField label="Diagnosis / work performed" value={diagnoses[order._id] ?? ''} onChange={(e) => setDiagnoses((current) => ({ ...current, [order._id]: e.target.value }))} multiline /><TextField label="Parts used (comma separated)" value={parts[order._id] ?? ''} onChange={(e) => setParts((current) => ({ ...current, [order._id]: e.target.value }))} /><TextField label="Labour minutes" type="number" value={labour[order._id] ?? ''} onChange={(e) => setLabour((current) => ({ ...current, [order._id]: e.target.value }))} /><TextField label="Safety/performance check notes" value={safetyNotes[order._id] ?? ''} onChange={(e) => setSafetyNotes((current) => ({ ...current, [order._id]: e.target.value }))} multiline /><FormControlLabel control={<Switch checked={checks[order._id] ?? false} onChange={(e) => setChecks((current) => ({ ...current, [order._id]: e.target.checked }))} />} label="Safety and performance check passed" /><Button variant="contained" disabled={!checks[order._id] || !diagnoses[order._id]?.trim()} onClick={() => void doTransition(order._id, { action: 'complete', diagnosis: diagnoses[order._id], safetyCheck: true, safetyNotes: safetyNotes[order._id] ?? '', partsUsed: (parts[order._id] ?? '').split(',').map((name) => name.trim()).filter(Boolean).map((name) => ({ name, quantity: 1 })), labourMinutes: Number(labour[order._id] ?? 0) })}>Complete repair</Button></Stack>}

@@ -1,4 +1,5 @@
 import { login } from '../services/auth.service.js';
+import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { User } from '../models/user.js';
 import { Organisation } from '../models/organisation.js';
@@ -35,13 +36,18 @@ export async function currentUserController(req, res) {
   const user = await User.findOne({
     _id: req.user.id,
     orgId: req.user.orgId,
-  }).select('name role orgId');
+  }).select('name role orgId department');
   if (!user)
     throw new ApiError(401, 'Authentication required', 'UNAUTHENTICATED');
   const organisation = await Organisation.findById(user.orgId).select('name');
   if (!organisation)
     throw new ApiError(404, 'Organisation not found', 'NOT_FOUND');
-  res.json({
+  const refreshedToken = jwt.sign(
+    { orgId: user.orgId.toString(), role: user.role, department: user.department ?? '' },
+    env.JWT_SECRET,
+    { subject: user.id, expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'], issuer: 'hems-api', audience: 'hems-client' },
+  );
+  res.cookie('hems_token', refreshedToken, cookieOptions).json({
     success: true,
     data: {
       user: {

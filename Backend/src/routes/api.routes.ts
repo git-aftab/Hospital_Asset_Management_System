@@ -6,6 +6,7 @@ import { asyncHandler } from '../utils/async-handler.js';
 import {
   loginSchema,
   userSchema,
+  userUpdateSchema,
   locationSchema,
   assetSchema,
   assetUpdateSchema,
@@ -31,6 +32,8 @@ import {
 import {
   createUser,
   listUsers,
+  updateUser,
+  deleteUser,
   createLocation,
   listLocations,
   createAsset,
@@ -54,7 +57,7 @@ import {
   getDashboardSummary,
 } from '../controllers/resources.controller.js';
 import { ROLES } from '../constants/roles.js';
-import { workOrderEvidenceUpload } from '../middleware/upload.js';
+import { nurseFaultPhotoUpload, workOrderEvidenceUpload } from '../middleware/upload.js';
 
 export const apiRouter = Router();
 const loginLimiter = rateLimit({
@@ -119,6 +122,8 @@ apiRouter.post(
   asyncHandler(createUser),
 );
 apiRouter.get('/users', authorize(ROLES.ADMIN), asyncHandler(listUsers));
+apiRouter.patch('/users/:id', authorize(ROLES.ADMIN), validate(userUpdateSchema), asyncHandler(updateUser));
+apiRouter.delete('/users/:id', authorize(ROLES.ADMIN), validate(idSchema), asyncHandler(deleteUser));
 apiRouter.post(
   '/locations',
   authorize(ROLES.ADMIN),
@@ -188,6 +193,7 @@ apiRouter.patch(
 apiRouter.post(
   '/assets/:id/faults',
   authorize(ROLES.NURSE),
+  nurseFaultPhotoUpload.single('file'),
   validate(faultSchema),
   asyncHandler(createFault),
 );
