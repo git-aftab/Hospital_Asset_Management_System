@@ -572,7 +572,7 @@ export async function createFault(req, res) {
   const slaHours = asset.riskClass === 'LIFE_SUPPORT' ? 1 : asset.riskClass === 'HIGH' ? 4 : asset.riskClass === 'MEDIUM' ? 8 : 24;
   const urgencyHours = { LOW: 24, NORMAL: 8, HIGH: 4, URGENT: 1 };
   const slaDueAt = new Date(Date.now() + Math.min(slaHours, urgencyHours[req.validated.body.urgency]) * 60 * 60 * 1000);
-  const workOrder = new WorkOrder({
+  const workOrder = await WorkOrder.create({
     ...req.validated.body,
     priority: req.validated.body.urgency,
     slaDueAt,
@@ -580,8 +580,10 @@ export async function createFault(req, res) {
     orgId: req.user.orgId,
     reportedBy: req.user.id,
   });
-  if (req.file) workOrder.attachments.push(await persistWorkOrderFile(req.file, req.user.orgId, workOrder.id, req.user.id));
-  await workOrder.save();
+  if (req.file) {
+    workOrder.attachments.push(await persistWorkOrderFile(req.file, req.user.orgId, workOrder.id, req.user.id));
+    await workOrder.save();
+  }
   asset.status = 'MAINTENANCE';
   asset.safetyState = 'QUARANTINED';
   await asset.save();

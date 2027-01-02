@@ -107,16 +107,13 @@ pnpm test:e2e
 
 ## Run with Docker Compose
 
-MongoDB and Redis must be reachable by the backend container. Create a root `.env` file with values for your environment:
+MongoDB and Redis must be reachable by the backend container. For a hosted demo, use managed MongoDB and Redis, and keep database credentials and the JWT secret in the host's environment settings. For local Compose, create a root `.env` file from the example:
 
-```dotenv
-MONGODB_URI=mongodb://your-mongodb-host:27017/hems
-JWT_SECRET=replace-with-a-random-secret-at-least-32-characters-long
-REDIS_URL=redis://your-redis-host:6379
-FRONTEND_ORIGIN=http://localhost:8000
-VITE_API_BASE=http://localhost:4000/v1
-COOKIE_SAME_SITE=none
+```sh
+cp .env.example .env
 ```
+
+Set `MONGODB_URI`, `REDIS_URL`, and `JWT_SECRET` to real values. Use a unique random JWT secret with at least 32 characters. The browser reaches the API through the frontend container, so the default `/v1` API path and `COOKIE_SAME_SITE=lax` keep the app and API on the same origin.
 
 Build and start the containers:
 
@@ -124,7 +121,20 @@ Build and start the containers:
 docker compose up --build -d
 ```
 
-Open [http://localhost:8000](http://localhost:8000). For a hosted deployment, use the public HTTPS origins for `FRONTEND_ORIGIN` and `VITE_API_BASE`.
+Open [http://localhost:8000](http://localhost:8000). For a hosted deployment, set `FRONTEND_ORIGIN` to the public HTTPS app origin and terminate HTTPS at the hosting provider or reverse proxy. The backend port stays private. Persist the `backend_uploads` volume because it stores fault photos and service evidence.
+
+To inspect deployment status and logs:
+
+```sh
+docker compose ps
+docker compose logs -f backend frontend
+```
+
+The backend health check verifies database readiness. The frontend proxies `/v1` requests to the backend and exposes `/health` for an HTTP health check.
+
+## CI and published images
+
+GitHub Actions runs backend build/tests, frontend build, and Chromium browser tests for pull requests and pushes to `main`. A successful push to `main` publishes `ghcr.io/<owner>/<repository>-backend` and `ghcr.io/<owner>/<repository>-frontend`, tagged `latest` and with the commit SHA. The workflow publishes images; connect your host's deployment hook to those images if you want automatic deployment after publishing.
 
 ## Project folders
 

@@ -29,8 +29,8 @@ function replaceMethod(target: Record<string, any>, key: string, implementation:
 function restoreMethods() {
   for (const restoreMethod of restore.splice(0)) restoreMethod();
 }
-function cookieFor(id: string, orgId: string, role: string) {
-  const token = jwt.sign({ orgId, role }, env.JWT_SECRET, {
+function cookieFor(id: string, orgId: string, role: string, department = '') {
+  const token = jwt.sign({ orgId, role, department }, env.JWT_SECRET, {
     subject: id,
     issuer: 'hems-api',
     audience: 'hems-client',
@@ -56,13 +56,13 @@ describe('QR and breakdown MVP', () => {
   });
 
   it('reports unsafe equipment and its active ticket to a QR scan', async () => {
-    const asset = { _id: assetId, id: assetId, status: 'MAINTENANCE', safetyState: 'QUARANTINED' };
+    const asset = { _id: assetId, id: assetId, status: 'MAINTENANCE', safetyState: 'QUARANTINED', locationId: { department: 'Biochemistry' } };
     replaceMethod(Asset as any, 'findOne', () => ({ populate: async () => asset }));
     replaceMethod(WorkOrder as any, 'find', () => ({ select: async () => [{ _id: workOrderId }] }));
 
     const response = await request(app)
       .get(`/v1/assets/${assetId}/scan`)
-      .set('Cookie', cookieFor(nurseId, organisationA, 'NURSE'))
+      .set('Cookie', cookieFor(nurseId, organisationA, 'NURSE', 'Biochemistry'))
       .expect(200);
     expect(response.body.data.safety).toEqual({
       doNotUse: true,
@@ -115,12 +115,13 @@ describe('QR and breakdown MVP', () => {
     const asset = { _id: assetId, riskClass: 'LIFE_SUPPORT', status: 'ACTIVE', safetyState: 'SAFE', save: async () => undefined };
     let workOrderData: Record<string, any> | undefined;
     replaceMethod(Asset as any, 'findOne', async () => asset);
+    replaceMethod(Location as any, 'findOne', () => ({ select: async () => ({ _id: '64b000000000000000000041' }) }));
     replaceMethod(WorkOrder as any, 'create', async (data) => { workOrderData = data; return { _id: workOrderId }; });
     replaceMethod(AuditLog as any, 'create', async () => [{ _id: 'audit-1' }]);
 
     await request(app)
       .post(`/v1/assets/${assetId}/faults`)
-      .set('Cookie', cookieFor(nurseId, organisationA, 'NURSE'))
+      .set('Cookie', cookieFor(nurseId, organisationA, 'NURSE', 'Biochemistry'))
       .send({ fault: 'Unusual alarm', urgency: 'NORMAL' })
       .expect(201);
     expect(asset.status).toBe('MAINTENANCE');
@@ -133,9 +134,9 @@ describe('QR and breakdown MVP', () => {
   it('imports valid asset rows and returns row-level errors for invalid workbook rows', async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Assets');
-    sheet.addRow(['name', 'building', 'location', 'assetCode', 'category', 'riskClass']);
-    sheet.addRow(['Infusion pump', 'Main', 'ICU', 'PUMP-01', 'Monitoring', 'LIFE_SUPPORT']);
-    sheet.addRow(['Missing location', 'Main', '', 'PUMP-02', 'Monitoring', 'HIGH']);
+    sheet.addRow(['name', 'building', 'department', 'location', 'assetCode', 'category', 'riskClass']);
+    sheet.addRow(['Infusion pump', 'Main', 'Biochemistry', 'ICU', 'PUMP-01', 'Monitoring', 'LIFE_SUPPORT']);
+    sheet.addRow(['Missing location', 'Main', 'Biochemistry', '', 'PUMP-02', 'Monitoring', 'HIGH']);
     const file = Buffer.from(await workbook.xlsx.writeBuffer());
     const created: any[] = [];
     const locationId = '64b000000000000000000042';
@@ -161,7 +162,7 @@ describe('QR and breakdown MVP', () => {
     expect(response.body.data.errors).toHaveLength(1);
     expect(created[0]).toEqual(expect.objectContaining({ orgId: organisationA, assetCode: 'PUMP-01', riskClass: 'LIFE_SUPPORT' }));
     expect(created[0].locationId).toBe(locationId);
-    expect(savedLocation).toEqual(expect.objectContaining({ orgId: organisationA, building: 'Main', location: 'ICU', floor: 'icu', room: '' }));
+    expect(savedLocation).toEqual(expect.objectContaining({ orgId: organisationA, building: 'Main', department: 'Biochemistry', location: 'ICU', floor: 'icu', room: '' }));
   });
 
   it('requires a passing safety check before repair completion', async () => {

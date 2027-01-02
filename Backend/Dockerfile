@@ -17,7 +17,9 @@ RUN npm install --global pnpm@9
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --prod --frozen-lockfile
 
-COPY --from=build /app/dist ./dist
+RUN addgroup -S hems && adduser -S hems -G hems && mkdir -p /app/uploads && chown -R hems:hems /app
+COPY --from=build --chown=hems:hems /app/dist ./dist
+USER hems
 
 EXPOSE 4000
 CMD ["node", "dist/server.js"]

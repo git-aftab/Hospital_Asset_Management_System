@@ -80,6 +80,7 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
     locationId: {
       _id: "64b000000000000000000041",
       building: "Main",
+      department: "Radiology",
       location: "2nd Floor - Room 205",
     },
   };
@@ -100,21 +101,28 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
           },
         },
       });
-    } else if (url.pathname.endsWith("/locations")) {
+    } else if (url.pathname.endsWith("/dashboard")) {
       await route.fulfill({
         json: {
           success: true,
           data: {
-            locations: [
-              {
-                _id: "64b000000000000000000041",
-                building: "SEC Hospital Building 1",
-                location: "2nd Floor - Room 205",
-              },
-            ],
+            metrics: {
+              totalAssets: 0,
+              availableAssets: 0,
+              maintenanceAssets: 0,
+              unsafeAssets: 0,
+              openWorkOrders: 0,
+              overdueWorkOrders: 0,
+              awaitingVerification: 0,
+              teamMembers: 1,
+            },
+            assets: [],
+            workOrders: [],
           },
         },
       });
+    } else if (url.pathname.endsWith("/notifications")) {
+      await route.fulfill({ json: { success: true, data: { notifications: [] } } });
     } else if (
       url.pathname.endsWith("/assets") &&
       route.request().method() === "POST"
@@ -150,12 +158,14 @@ test("administrator registers an asset and opens its QR scan result", async ({ p
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Assets" }).click();
+  await page.getByRole("button", { name: "Asset registration", exact: true }).click();
   await page.getByLabel("Asset name").fill("Infusion pump");
-  await page.getByLabel("Category").fill("Monitoring");
-  await page.getByLabel("Location").click();
-  await page.getByRole("option", { name: "SEC Hospital Building 1 · 2nd Floor - Room 205" }).click();
+  await page.getByRole("textbox", { name: "Category" }).fill("Monitoring");
+  await page.getByRole("textbox", { name: "Building" }).fill("Main");
+  await page.getByRole("textbox", { name: "Department" }).fill("Radiology");
+  await page.getByRole("textbox", { name: "Location" }).fill("2nd Floor - Room 205");
   await page.getByRole("button", { name: "Register asset" }).click();
+  await page.getByRole("button", { name: "Added assets" }).click();
   await expect(page.getByText("HMS-PUMP-01")).toBeVisible();
   await page.getByRole("button", { name: "Scan", exact: true }).click();
   await expect(page.getByText("Safe to use")).toBeVisible();
@@ -182,6 +192,26 @@ test("hospital registration collects details, creates its first admin, and logs 
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/auth/me")) {
       await route.fulfill({ status: 401, json: { success: false, error: { message: "Authentication required" } } });
+    } else if (url.pathname.endsWith("/dashboard")) {
+      await route.fulfill({
+        json: {
+          success: true,
+          data: {
+            metrics: {
+              totalAssets: 0,
+              availableAssets: 0,
+              maintenanceAssets: 0,
+              unsafeAssets: 0,
+              openWorkOrders: 0,
+              overdueWorkOrders: 0,
+              awaitingVerification: 0,
+              teamMembers: 1,
+            },
+            assets: [],
+            workOrders: [],
+          },
+        },
+      });
     } else if (url.pathname.endsWith("/auth/register/start")) {
       started = true;
       await route.fulfill({
@@ -225,8 +255,8 @@ test("hospital registration collects details, creates its first admin, and logs 
   await page.getByLabel("Administrator email").fill("admin@example.org");
   await page.getByLabel("Password (12 or more characters)").fill("long-test-password");
   await page.getByRole("button", { name: "Create hospital and administrator" }).click();
-  await expect(page.getByText(hospitalDetails.name).first()).toBeVisible();
   expect(completed).toBe(true);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("hems_pending_registration_token"))).toBeNull();
 });
 
